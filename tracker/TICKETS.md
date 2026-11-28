@@ -1520,7 +1520,7 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 2026-11-26 · QA · Accepted · flash fades within 0.5 s while the help holds the fight; no veil after a 10 s hold (tested on the uncommitted diff)
 
 ## DS-16 · Level-1 fights drag
-- **Type:** Balance / fun · **Severity:** Low · **Status:** Ready for QA · **Reporter:** QA
+- **Type:** Balance / fun · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:**
   - Level 1 now has 430 hp, against 300 at L3. Its fights are the longest of any level.
     - Bench (200 fights): median 117 s against 87–95 s at L2–L5. 10% of them run over 140 s, and one ran 153.3 s,
@@ -1594,15 +1594,144 @@ agents, coordinated by the WidgetSystem session (the PM).
     - one real-time L1 fight watched as a viewer, to judge whether L1 deciding faster than L2 feels right.
     - A first attempt didn't run: a shell-quoting slip in my script, caught before any fights started.
   - Status stays Ready for QA.
+- **QA (re-test, complete):**
+  - Setup: the uncommitted `power()` diff applied to a DeskSprite worktree at HEAD 0f258ad. Isolated instance on
+    port 47861, host and built-ins from a WidgetSystem worktree at HEAD 1d12783. Verified live: L1 330 hp,
+    1.3 decisions/s, damage ×2.0; L2 unchanged.
+  - **Bench**, 2 × 100 L1 and 100 L2 (fast-forward):
+
+    | | his wins | lopsided (autopilot wins with ≥ 80 desk hp) | duration min · median · p90 · max | under 45 s / over 150 s |
+    |---|---|---|---|---|
+    | L1, run a | 20% | 9% | 63 · 95.4 · 114 · 134 s | 0 / 0 |
+    | L1, run b | 19% | 13% | 59 · 95.2 · 113 · 126 s | 0 / 0 |
+    | **L1, 200 fights** | **19.5%** | **11.0%** | 59 · 95.3 · 113 · 134 s | 0 / 0 |
+    | L2, 100 fights | 22% | 6% | 52 · 87.4 · 107 · 119 s | 0 / 0 |
+
+  - **The gap is noise.** Consecutive 50-fight windows of my L1 runs gave 10 / 30 / 20 / 18% wins and
+    12 / 6 / 14 / 12% lopsided. The reviewer's 50-fight sample (12% / 16%) fits inside that spread; the
+    developer's 400 fights (23.75% / 9.75%) and my 200 agree on wins. Pooled, the 600 fights give about 22% wins
+    and about 10.2% lopsided.
+  - **Against DS-9's bands:**
+    - Wins 19.5%: inside 10–25%.
+    - Durations: median 95 s, none over 150 s or under 45 s, so DS-16's own targets pass.
+    - Lopsided 11.0%: over the 10% cap. Before this change L1 was 10/200 = 5% (round-2 QA bench), so the
+      faster, lighter L1 is one-sided about twice as often.
+    - L1 and L2 are now close (19.5% vs 22% wins).
+  - **Real-time L1 fight as a viewer:** 78.1 s. The autopilot won with 55 desk hp; the desk never dropped below
+    75 until the last 10 s.
+    - The 2 starter allies were Bash and Foxy, plus a summoned Binny. The allies dealt 196 of his 330 hp, and he
+      dealt 45 desk damage.
+    - The quicker tempo itself feels fine: L1 deciding faster than L2 isn't noticeable, because his small kit
+      (approach, throw, blast, steal) reads as busy, not smart. But with strong allies he is a punching bag.
+  - **Perf** during that fight (top, 3 s samples; the user's own WidgetSystem wasn't running; machine idle
+    84–91%): DeskSprite web 39–70% (~60), Xwayland 38–58% (~51), gnome-shell 20–25% (~23), about 48 renders/s.
+    Chill afterwards: web 9–14%.
+  - **Verdict: Reopened.** Wins and durations pass, but lopsided L1 wins are at 11% (pooled ~10.2%), up from 5%,
+    at or over DS-9's cap.
+  - To pass: ≤ 8% lopsided in a 200-fight L1 bench (a margin under the cap), with wins still at 10–25% and the
+    median ≤ ~100 s. For example, a bit more L1 hp (~360) or slightly less tempo, or softer starter allies at L1.
+- **Dev notes (round 2, QA reopen: lopsided L1 wins):**
+  - Root cause, measured: in 100 L1 fights on the reopened code, fights with a strong or boss ally (most often a
+    starter) gave him 15% wins and 7.7% lopsided, against 23% and 4.2% without one. The two free starter allies
+    were drawn from all tiers, so a level-1 stickman often met Bash, Foxy, Binny or Guardian.
+  - Fix:
+    - `Game.starterKind()`: at level 1 the 2 free starter allies come from the weak and normal tiers only. Your
+      own summons (and the autopilot's) are unchanged.
+    - With softer starters, L1 is re-tuned in `power()`: hp 330 → 300, damage 2.0 → 1.85, tempo ×1.3 kept.
+  - Hunks:
+    - `src/game.js`: the starter-ally line in `startFight()`, plus the new `starterKind()` above `endFight()`;
+    - `src/stickman/brain.js`: the `HP`/`DMG` table line and the `speed` line in `power()` (both L1-only).
+  - Bench, 200 L1 fights per run, same start (2 starter allies, no roster):
+
+    | L1 config | wins | lopsided | median | longest |
+    |---|---|---|---|---|
+    | reopened code, 330 hp / 2.0, any starters | 19.5% (QA) | 11.0% (QA) | 95 s | 134 s |
+    | softer starters, 330 / 2.0 | 34.5% | 6% | 107 s | 132 s |
+    | softer starters, 300 / 2.0 | 28.5% | 4.5% | 102 s | 127 s |
+    | softer starters, 280 / 1.9 | 24.5%, 19% | 7%, 9% | 96 s | 127 s |
+    | **softer starters, 300 / 1.85 (final)** | **23.5%, 23.5%** | **6.5%, 7.5%** | **100.3 s, 100.5 s** | **133 s** |
+
+    - Final, pooled 400 fights: 23.5% wins, 7.0% lopsided, median ~100 s.
+    - No fight under 45 s or over 150 s.
+  - L2 (code unchanged, 100 fights): 30% wins, 5% lopsided, median 94 s.
+  - Real-time L1 autopilot fight (on a frozen copy of the WidgetSystem working tree, with the host paint counter):
+    - starters Cog (normal) and Tune (weak);
+    - 114.4 s; the autopilot won with 23 desk hp, and he did 146 desk damage, so it was a close fight;
+    - perf during the fight: own web process 46%, host 14%, 24 host paints/s.
+- **Review (round 2):**
+  - **Starter restriction:**
+    - `Game.starterKind()` is used only by the free-starter loop in `startFight()`. For `level > 1` it returns
+      `null` (any app, as before).
+    - At level 1 it picks from the weak/normal archetypes that aren't already present.
+    - It uses `this.level`, so a `{"level": 1}` override fight gets it too, and an L3 stickman fighting at his
+      own level doesn't.
+    - Your own summons and the autopilot's go through `Arena.summon(kind)`, unchanged.
+    - Your existing roster apps still fight whatever their tier; that's the player's choice.
+    - Edge case: if every weak/normal kind were already on screen (10 kinds), the fallback `null` would allow
+      any tier. Unreachable with the 6-app fight cap.
+    - There is no saved fight state to worry about.
+  - **`power()`:** L1 300 hp, damage 1.85, tempo ×1.3. L2–L5 unchanged.
+  - **Live, isolated instance (port 47871, frozen copies of WidgetSystem and this DeskSprite tree):**
+    - 50 L1 fight starts without the autopilot: 100 free starters, 49 weak + 51 normal, no strong or boss.
+    - With the autopilot, 3 of 89 apps at L1 were strong: those are the autopilot's own summons (by design).
+    - L2 starters still come from every tier (normal 54, weak 10, strong 21, boss 4 over 40 starts).
+    - `G.bench(1, 50)`: his wins 8/50 = 16%, lopsided 4/50 = 8%, median 103 s (p90 114, max 132.5), none under
+      45 s or over 150 s; saved stats unchanged.
+    - This is within the 50-fight spread QA documented (10–30% wins). The 400-fight numbers are the better
+      estimate.
+  - **Bench method:** sound for comparing tunings. Every fight starts with no roster and only the 2 starters,
+    the same way QA benches. It doesn't model a player who brings their own strong apps, which is fine for this
+    criterion.
+  - **Perf:** nothing in these hunks touches rendering. The extra L1 tempo (×1.3 decisions) adds a few actions,
+    not frames. The fight's cost (web ~46%, 24 host paints/s) is the 60 Hz fight render loop, not these
+    changes.
+  - Verdict: Ready for QA. QA's 200-fight bench settles the lopsided ≤ 8% target.
+- **QA (round 2):**
+  - Setup: copies of the frozen snapshots (`scratchpad/snap3/DeskSprite`, host from `scratchpad/snap2/WidgetSystem`)
+    run in an isolated instance on port 47861, with all four XDG dirs isolated and the host paint counter on.
+    Verified live: L1 300 hp, damage ×1.85, 1.3 decisions/s.
+  - **Bench**, 2 × 100 L1 fights:
+
+    | | his wins | lopsided (autopilot wins with ≥ 80 desk hp) | duration min · median · p90 · max | under 45 s / over 150 s |
+    |---|---|---|---|---|
+    | run a | 16% | 5% | 65 · 102.4 · 114 · 134 s | 0 / 0 |
+    | run b | 21% | 7% | 70 · 101.2 · 118 · 125 s | 0 / 0 |
+    | **200 fights** | **18.5%** | **6.0%** | 65 · 101.5 · 116 · 134 s | 0 / 0 |
+
+    - 50-fight windows: 18/14/20/22% wins and 4/6/10/4% lopsided.
+    - Agrees with the developer's 400 fights (23.5% / 7.0%) and the reviewer's 50 (16% / 8%).
+    - 0 leftovers 60 s after every fight.
+  - **Free starters at L1:** 30 L1 fight starts with no autopilot gave 60 starters, all weak or normal:
+    - Joy 9, Brushy 8, Tick 8, Tune 7, Cog 6, Posty 6, Folda 5, Ping 5, Calc 3, Dev 3;
+    - no strong or boss app.
+  - **Real-time L1 fight** (snapshots every ~6 s): 103.5 s; the autopilot won with 54 desk hp left. Not a stomp
+    either way.
+    - The desk stayed ≥ 80 until 91 s, then he pushed it down to 54 in the last 12 s. His hp fell steadily under
+      spears and explosions.
+    - Starters were Folda and Brushy (both utility, repair only) plus a summoned Ping, so the allies did no
+      damage. It was stickman against the autopilot's drawings, and it read as fair.
+    - Variety: stick 13, player 13.
+  - **Perf** during the fight. The user's own instance wasn't running, but other agents were, so the desktop was
+    busy at times: machine idle 63–88%, Xwayland 31–60%.
+    - Own web process 41–62% (~48).
+    - Host 13.6–16.6% (~14.7).
+    - Host paints 23–26/s; rAF firing about 23–35/s; DeskSprite renders about 23–26/s.
+  - The early DS-18 code in the snapshot didn't get in the way.
+  - **Verdict: Accepted.** Lopsided 6.0% ≤ 8%, no fight under 45 s or over 150 s, median 101.5 s, wins inside
+    DS-9's 10–25%, free starters weak or normal only, and the real-time fight was fair.
 - **History:**
   - 2026-11-18 · QA · Open · from the round-2 benches and the real-time L1 fight
   - 2026-11-21 · developer · In Review · L1 trades hp for tempo: median 113.9 → ~96 s, longest ≤ 141 s, wins ~24% (400 fights); L2 unchanged at 27%
   - 2026-11-21 · developer · In Review · real-time L1 autopilot fight: 85.4 s (QA's was 122.9 s); autopilot won with 43 desk hp left; he did 93.5 desk damage
   - 2026-11-21 · reviewer · Ready for QA · L1-only tempo/hp/dmg change verified; durations reproduce (median 97 s, max 126 s); wins 12%/stomps 16% in 50 fights, for QA's re-bench
   - 2026-11-26 · QA · Ready for QA (unchanged) · re-test started: L1 numbers verified live; 200×L1 + 100×L2 bench still to run
+  - 2026-11-26 · QA · Reopened · 200×L1: 19.5% wins, median 95 s, none > 150 s, but 11.0% lopsided (cap 10%, was 5%); 100×L2 22% / 6%; dev/reviewer gap is 50-fight noise
+  - 2026-11-28 · developer · In Review · L1 starter allies from weak/normal tiers; L1 300 hp / 1.85: 400 fights → 23.5% wins, 7.0% lopsided, median ~100 s
+  - 2026-11-28 · reviewer · Ready for QA · round 2: free L1 starters only weak/normal (100/100 live), own/autopilot summons unchanged; 50-fight L1 bench 16% wins / 8% lopsided / median 103 s
+  - 2026-11-28 · QA · Accepted · 200×L1: 18.5% wins, 6.0% lopsided, median 101.5 s, none < 45 s or > 150 s; L1 starters 60/60 weak/normal; real-time L1 103.5 s, fair
 
 ## DS-17 · At night he naps in 10-second loops, yawning and stretching every time
-- **Type:** Bug · **Severity:** Medium · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Medium · **Status:** Ready for QA · **Reporter:** QA
 - **Observation:**
   - 28 minutes of real-time chill, 23:31–23:59, so in night mode. 22 naps:
     - 8–12 s each once his energy was 94–100;
@@ -1619,11 +1748,129 @@ agents, coordinated by the WidgetSystem session (the PM).
 - **Acceptance:**
   - At night with energy > 90 he takes at most about one nap per 10 minutes, or naps last ≥ 60 s.
   - The sleepy and wake lines don't repeat within 5 minutes.
+- **Dev notes (parked at a safe point, In Progress):**
+  - Root cause confirmed: at night the nap weight was 12 whatever his energy, and a nap ended at `energy > 98 &&
+    t > 10`.
+  - Fix, applied (`src/stickman/brain.js`, hunks in `choose()` and `actSleep()`; `src/actors/lore.js`, the `sleepy`
+    line plus a new `wake` pool):
+    - the nap weight depends on energy: at night 12 below 90 energy, 3 above; by day as before;
+    - after any nap, `napAt` blocks the next one for 4 min (night) or 3 min (day), unless energy < 25;
+    - night naps last 90–180 s with no early wake; day naps wake early only after 20 s;
+    - the wake lines moved into `STICK.wake` (5 lines); `sleepy` has 5 lines.
+  - Measured with a fast-forward chill simulation (hour pinned to 23:00, 4 apps, 28 min, dozing disabled so naps
+    run through; harness in `scratchpad/dev/chill.js`):
+
+    | | naps | gaps | at energy > 90 |
+    |---|---|---|---|
+    | before | 25 | down to 11 s | 25 |
+    | after | 3 | 473 s and 585 s | 2 |
+
+    Naps now last ≥ 90 s.
+  - Perf, before only: real-time night chill with 4 apps, "away" pinned, 4 × 40 s:
+    - web process 5.6 / 7.2 / 7.5 / 8.5 %;
+    - repaints 0.9–4.4 per second;
+    - one nap with 83% dormant in that sample.
+  - **Next step:**
+    1. Real-time "after" A/B: `scratchpad/dev/rt_run.sh 23 4 40`. It pins the hour, adds 4 apps, and prints the
+       web CPU, repaints/s, lines/min, naps and dormant %.
+    2. Re-check "sleepy and wake lines don't repeat within 5 minutes" once DS-18's per-speaker memory is in.
+       DS-17 relies on it for that criterion.
+    3. Then In Review.
+- **Dev notes (round 2, finished):**
+  - Fix as described in the parked note above (nap weight by energy; 4 min/3 min `napAt` cooldown; night naps
+    90–180 s; `STICK.wake` pool).
+  - Hunks:
+    - `src/stickman/brain.js`: `choose()` (the 3 `napW` lines and the nap option line) and the whole `actSleep()`;
+    - `src/actors/lore.js`: the `sleepy` line and the new `wake` line.
+  - Fast-forward A/B, same session, 28 min at 23:00, 4 apps, dozing disabled so naps run through. "Before" is
+    DeskSprite HEAD (`git archive`):
+
+    | | naps | gaps | time asleep | wake-ups (render loop restarts) |
+    |---|---|---|---|---|
+    | before | 17 | 11–415 s (12 of 16 under 100 s) | 19% | 17 |
+    | after | 3 | 506 s, 655 s | 28% | 3 |
+
+  - Real-time perf A/B: same host build (a frozen copy of the WidgetSystem working tree with the host paint
+    counter), night 23:00 pinned, 4 apps, "away" pinned, 8 × 35 s per side:
+    - before: web 3.8–13.9% (mean 9.0), host 6.4%, host paints 7.6/s, 2 naps;
+    - after: web 3.1–15.4% (mean 9.5), host 6.5%, host paints 7.7/s, 1 nap that kept him dormant through the
+      last 70 s.
+    - Over ~5 min the difference is noise. The gain is structural: 14 fewer wake-ups and 9 points more asleep
+      time per 28 night-minutes, and an asleep stickman costs about 3–5% web against ~9–10% awake.
+  - Acceptance:
+    - "≤ about one nap per 10 min at night with energy > 90, or naps ≥ 60 s": met (3 naps, ≥ 506 s apart, each
+      ≥ 90 s).
+    - "Sleepy and wake lines don't repeat within 5 min": met at night, since naps are ≥ 8 min apart. By day the
+      cooldown is 3 min, so the guarantee comes with DS-18's per-speaker no-repeat memory.
+- **Review:**
+  - Code:
+    - `choose()` gives naps weight 40 when exhausted (< 25 energy). After a nap there is a cooldown (`napAt`).
+      At night the weight is 12 below 90 energy and 3 above; by day it's 4 / 0.5.
+    - `actSleep()`: night naps last 90–180 s with no early wake; day naps last 25–70 s and end early once
+      rested, after 20 s.
+    - The nap's `end` sets `napAt` (+240 s at night, +180 s by day) and says a `STICK.wake` line.
+    - `napAt` uses game time, which runs while he's awake in chill, exactly when the cooldown matters.
+    - `max: 200` covers the longest nap.
+  - **Live, isolated instance (port 47871, frozen copies), hour pinned to 23, 4 apps, dozing off, 28 min
+    fast-forward:**
+    - 3 naps, 125, 139 and 143 s long, starting 388 s and 466 s apart. The sleepy and wake lines were all
+      different.
+  - **Acceptance:**
+    - "≤ about one nap per 10 min with energy > 90, **or** naps ≥ 60 s": met (every night nap is ≥ 90 s; 3 per
+      28 min).
+    - "Sleepy and wake lines don't repeat within 5 min" holds at night by construction: a nap of ≥ 90 s plus the
+      240 s cooldown puts nap starts (and wakes) ≥ 330 s apart.
+    - One correction to the Dev notes: naps aren't guaranteed ≥ 8 min apart. I measured 6.5 and 7.8 min, which
+      is still enough for the 5-minute rule.
+  - **No stuck sleep:**
+    - petting during a night nap ended it at once (stretch, wake line, 240 s cooldown);
+    - a fight started during a nap ran normally (4 moves in the first 4 s).
+  - **Daytime:** hour pinned to 14 with energy 99.5, the nap ended after 20 s with a 180 s cooldown. Over
+    20 min at energy 95 there was 1 nap.
+  - Notes (non-blocking):
+    - Only things that replace his `sleep` action (pet, drag, a fight) wake him. Moving the mouse doesn't, and
+      a cookie from 🍪 waits until the nap ends, now up to 3 min at night (was ≤ 70 s). Consider waking him
+      when food lands or the user clicks his nest.
+    - By day the 5-minute no-repeat depends on DS-18, as the Dev notes say.
+  - **Perf:** fewer wake-ups means fewer render-loop restarts, so it can only help. Nothing here touches the
+    fight.
+  - Verdict: Ready for QA.
+- **QA (in progress, paused for the day):**
+  - Setup: as in DS-16's round-2 QA (copies of `scratchpad/snap3/DeskSprite` and `scratchpad/snap2/WidgetSystem`,
+    port 47861, all four XDG dirs isolated, host paint counter on). The hour is pinned in the page by overriding
+    `Date.prototype.getHours`.
+  - **Night, fast-forward:** hour 23, 4 apps, energy 85 at the start, 28 min, dozing disabled so naps run
+    through.
+    - 4 naps: 174, 147, 157 and 173 s, starting at energy 85–96.
+    - Nap starts 498, 419 and 419 s apart. No 10-second loops.
+    - Sleepy and wake lines said: "*yaaawn* Good nap.", "*stretch*", "Nap time. Wake me if anything explodes.",
+      "I'm up! I was never asleep.", "Just resting my eyes.", "*yaaawn* Good nap.". None repeated within 5 min;
+      the only repeat came 1,335 s later.
+    - Other chill lines still repeat within 5 min ("Tre flip!", "Wanna see a backflip?", "!!!"). That's DS-18.
+  - **Night, real time** (7.5 min, energy 80): one nap of ~100 s ("Getting sleepy…" → "Did I snore? I didn't
+    snore."), dormant for most of it.
+  - **Perf, night chill.** The user's own instance wasn't running, but other agents were; machine idle 86–93%.
+
+    | | own web | host | host paints/s | rAF/s | renders/s |
+    |---|---|---|---|---|---|
+    | awake | 8.4–11.0% | 5.2–7.4% | 5.5–8.7 | 0 (chill runs on a timer) | ~4.5 |
+    | asleep, dormant | 2.4% | 1.6–1.8% | ~1 | 0 | 0 |
+
+    Fight perf is in DS-16's QA section (web ~48%, host ~15%, ~25 paints/s, rAF ~24/s).
+  - **Still to do:**
+    - petting wakes him from a night nap;
+    - a fight started mid-nap works;
+    - daytime (hour 14) behaviour unchanged: nap count, early wake after 20 s, activity mix.
+  - Status stays Ready for QA.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
+  - 2026-11-26 · developer · In Progress · parked: nap fix applied and verified in simulation (25 → 3 naps per 28 night-min); perf after and line-repeat check still to do
+  - 2026-11-28 · developer · In Review · 28 night-min sim: naps 17 → 3 (≥ 506 s apart, ≥ 90 s long), asleep 19 → 28%; real-time perf A/B within noise
+  - 2026-11-28 · reviewer · Ready for QA · nap weight/cooldown/duration verified in a 28 night-min sim (3 naps, 125–143 s long, 388/466 s apart); pet and fight wake him; daytime unchanged
+  - 2026-11-28 · QA · Ready for QA (unchanged) · in progress: night naps 147–174 s, starts 419–498 s apart, no sleepy/wake repeats within 5 min; pet-wake, fight-mid-nap and daytime still to test
 
 ## DS-18 · Chill talk is too frequent and repeats lines minutes apart
-- **Type:** UX / fun · **Severity:** Medium · **Status:** Open · **Reporter:** QA
+- **Type:** UX / fun · **Severity:** Medium · **Status:** In Progress · **Reporter:** QA
 - **Observation** (28 min of chill, the stickman and 4 apps):
   - 262 lines, 9.4 per minute (5.5 from the stickman), but only 113 distinct.
   - Most repeated:
@@ -1636,8 +1883,78 @@ agents, coordinated by the WidgetSystem session (the PM).
 - **Acceptance:**
   - No speaker repeats a line within 5 minutes; the picker avoids its last N lines.
   - Chill talk averages ≤ ~4 lines/min with 4 apps on screen, measured over 20 min.
+- **Dev notes (not started; plan and baseline only):**
+  - Baseline with the fast-forward chill simulation, 4 apps:
+
+    | | lines/min | distinct | same speaker repeating a line within 5 min |
+    |---|---|---|---|
+    | day, 20 min | 11.6 (stick 4.8) | 107 | 91 |
+    | night, 28 min | 10.6 | 117 | 119 |
+
+  - Plan:
+    - `line()` / `appLine()` pick from a shuffle bag per pool, avoiding the last N lines;
+    - `game.say()` in chill drops a line the same speaker said within 5 min;
+    - a global chill talk budget (token bucket, ~3.5 lines/min, burst 2). Lines the user triggers (pet, poke,
+      throw, click) and conversation replies are exempt; brain.say must pass its `force`, and replies a
+      `reply` flag;
+    - a few more lines in the busiest pools (STICK.chill, each app's idle).
+  - Measurable targets: no speaker repeats a line within 5 min (0 in the simulation); chill ≤ 4 lines/min with 4
+    apps over 20 min.
+  - **Next step:** implement the plan, measure with the simulation (hours 14 and 23), and do a real-time perf A/B
+    with `scratchpad/dev/rt_run.sh 14 4 40`. The day "before" numbers for that: web 8.0–9.2 %, 8–9 repaints/s.
+- **Dev notes (round 1, paused; code complete, real-time perf "after" still to measure):**
+  - **Why real time looked worse than fast-forward:**
+    - It isn't a logic difference. All chill talk runs on game time: app idle chatter (`talkT`), `chatWith`,
+      replies via `g.after`, and the stick's activities.
+    - A clean real-time day sample gave 14.7 lines per game-minute (11.2 per real minute). Fast-forward gave
+      9.4–11.6.
+    - The early 21–45/min samples were 40 s windows right after the harness re-spawned 4 apps. Every new app's
+      first chatter timer fires within 6–20 s, so those windows caught a burst.
+  - **Fix:**
+    - **Shuffle bags in `line()` / `appLine()`:** every line of a pool comes up once before any repeats, and a
+      refill never starts with the line just said.
+    - **Chill talk gate in `game.say()` (`talkOk`):**
+      - per speaker, a line said within 5 min is dropped;
+      - a shared budget (token bucket: 3 lines/min on average, burst 2).
+      - Exempt from the budget: `important` lines (you clicked an app; poke, pet, throw, hard landing; the
+        challenge prompt; level-up) and `reply` lines (only scheduled when the opener was actually spoken).
+      - Fights are untouched.
+    - `say()` now returns whether the line was spoken (game, brain, app).
+  - **Hunks:**
+    - `src/actors/lore.js`: the `fresh()` bag above `line()`, `line()` and `appLine()`;
+    - `src/game.js`: the `TALK_*` constants under `CALM_FPS`; `say()` (return values, the `talkOk` call); the new
+      `talkOk()`; the level-up line's `important`;
+    - `src/actors/app.js`: `say()`, and the `chatWith` opener/reply;
+    - `src/stickman/brain.js`: `say()`; `actChat` (opener/reply, `line('chill')` called once); the
+      `important` flag on challenge, poke, pet, thrown and landed;
+    - `src/ui/hitboxes.js`: the click line is `important`.
+    - (DS-16's and DS-17's brain.js hunks are separate: lines 29 and 38, and `choose()`/`actSleep()`.)
+  - **Measured with the fast-forward chill simulation** (4 apps):
+
+    | | lines/min | same speaker repeating within 5 min | distinct lines |
+    |---|---|---|---|
+    | day, 20 min, before | 11.6 | 91 | 107 of 233 |
+    | day, 20 min, after | 3.6 (stick 1.5) | 0 | 57 of 72 |
+    | night, 28 min, before | 10.6 | 110–119 | 127 of 296 |
+    | night, 28 min, after | 2.6 (stick 1.2) | 0 | 54 of 72 |
+
+    - Targets: ≤ 4 lines/min with 4 apps, and no speaker repeating within 5 min. Both met.
+    - With this, DS-17's "sleepy and wake lines don't repeat within 5 min" also holds by day.
+  - **Real-time perf A/B, "before" side done:** DeskSprite HEAD, day 14:00, 4 apps, "away" pinned, frozen
+    WidgetSystem working-tree host with the paint counter, 6 × 35 s:
+    - web 9.0 / 13.8 / 11.0 / 10.9 / 12.8 / 9.4% (mean 11.2);
+    - host paints 9.8 / 13.4 / 8.6 / 7.2 / 7.7 / 6.8 per second (mean 8.9);
+    - 10–20 lines/min.
+    - The "after" samples were contaminated: a second harness wrapper double-counted. Not usable.
+  - **Next step:**
+    1. On a fresh instance (port 47851, with the same kind of host copy), run the same day scene 6 × 35 s on the
+       working tree, with one counter wrapper only.
+    2. Record web %, host paints/s and spoken lines/min.
+    3. Then In Review.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
+  - 2026-11-26 · developer · Open · baseline measured and plan written; not started
+  - 2026-11-28 · developer · In Progress · shuffle bags + chill talk budget + 5-min per-speaker memory: sim day 11.6 → 3.6 lines/min, repeats 91 → 0; real-time perf "after" still to measure
 
 ## DS-19 · Dragging a widget he stands on doesn't carry him; he teleports or gets flung
 - **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
@@ -1654,8 +1971,17 @@ agents, coordinated by the WidgetSystem session (the PM).
   - Removing the widget under him works fine: he falls and lands.
 - **Acceptance:** while a widget he stands on is dragged, he rides along smoothly, or hops off from his own spot.
   He never teleports sideways or hangs below the widget's top.
+- **Dev notes (not started):**
+  - Planned fix:
+    - poll `ctx.desktop.widgets()` every chill frame (or on the host's `move` events, if they fire during a
+      drag) instead of every 1 s;
+    - have him and the apps follow their platform's `dx` and `dy` while it keeps its key, rather than dropping
+      when `|dy| > 30`.
+  - **Next step:** implement, then repeat QA's smooth and one-step `moveTo` repros. Perf A/B of the per-frame
+    poll against the day baseline (web 8.0–9.2 %, 8–9 repaints/s).
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (edge cases)
+  - 2026-11-26 · developer · Open · plan written; not started
 
 ## DS-20 · In front of a full-screen widget he can ride something invisible and sleep floating off-screen
 - **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
@@ -1666,8 +1992,15 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 20 s later he was back in the back layer.
 - **Acceptance:** in the front layer he only rides or rests on things drawn in front (the floor and hole ledges),
   and he never sleeps partly off-screen.
+- **Dev notes (not started):**
+  - Planned fix:
+    - in the front layer, `choose()` disables activities that use things behind the sheet: ride, chat, tip, sit,
+      fish, parkour, portal and skate on widgets;
+    - `actSleep` first walks him at least ~40 px inside the screen edges and only sleeps on a valid platform.
+  - **Next step:** implement, then repeat QA's forced tear plus front-layer chill.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (tears)
+  - 2026-11-26 · developer · Open · plan written; not started
 
 ## DS-21 · Apps clip at the screen edges and pile onto Mochi
 - **Type:** UX · **Severity:** Low · **Status:** Open · **Reporter:** QA
@@ -1680,8 +2013,16 @@ agents, coordinated by the WidgetSystem session (the PM).
 - **Acceptance:**
   - Strolls stay at least half a body width from the screen edges.
   - Creatures on a widget top spread out and keep clear of Mochi's spot.
+- **Dev notes (not started):**
+  - Planned fix:
+    - app stroll targets (and the stickman's) are clamped to ≥ 30 px from the screen edges;
+    - file copies are clamped to ≥ 60 px from the edges, so their labels fit;
+    - a spot chooser on widget tops avoids other apps (±48 px) and Mochi's actor rect
+      (`ctx.desktop.actors()`), and prefers another platform when crowded.
+  - **Next step:** implement, then measure edge samples and crowding over a 20–28 min chill simulation.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
+  - 2026-11-26 · developer · Open · plan written; not started
 
 ## DS-22 · Idea: let tears linger, so the hole is part of the show
 - **Type:** Feature · **Severity:** Low · **Status:** Open · **Reporter:** QA
@@ -1691,8 +2032,31 @@ agents, coordinated by the WidgetSystem session (the PM).
   - After tearing in, he could sit in the hole and peek out, wave or dangle his legs for 5–8 s before fsck shows
     up, maybe with a line to fsck ("Just a minute!").
 - **Acceptance:** in a tear, the hole and his reaction are visible for at least ~6 s before the repair starts.
+- **Dev notes (proposal not written yet):** read. The proposal is the next step: likely a `busy`/"occupied"
+  window on the tear ticket for 6–8 s after he climbs through (fsck already waits on `busy`), with a sit/peek/wave
+  routine and a line to fsck. Write it in this ticket; don't build it.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session idea
+  - 2026-11-26 · developer · Open · read; proposal still to write
+
+## DS-23 · Idea: Orange, Mochi and fsck don't notice each other
+- **Type:** Feature · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Observation:**
+  - DeskSprite's overlays are created without `actor: {role, name, kind}`, so `ctx.desktop.actors()` shows only
+    Mochi and fsck. Orange is invisible to them.
+  - DeskSprite never looks at their actors either.
+  - In a 5-minute chill sample Orange sat or played within 80 px of Mochi 29 times (mostly sitting on Mochi's
+    widget) with no reaction on either side. Mochi was idle and fsck asleep the whole time.
+  - The user wants them interacting with him.
+- **Pitch:**
+  - Register Orange as an actor (role `creature`, his state as `state`).
+  - On Orange's side: he greets or pets Mochi, plays tag with it, waves at fsck when it wakes, and teases it when
+    it repairs his tear ("you missed a spot").
+  - On the host side (a WS ticket if wanted): Mochi reacts to him like it does to fsck.
+- **Acceptance:** in 15 minutes of chill with Mochi and fsck on screen, at least a few visible two-way moments
+  (a bubble from each side, or a shared action), and no one standing on top of another.
+- **History:**
+  - 2026-11-26 · QA · Open · from the Mochi/fsck interaction run
 
 ## QA resume notes (2026-11-26)
 - **Exploratory session, done:**
@@ -1727,3 +2091,21 @@ agents, coordinated by the WidgetSystem session (the PM).
   - A natural (unforced) tear with an 8 s repair.
   - Mochi and fsck interacting with him over longer runs.
   - Clicks and Esc on Wayland, if input can be driven.
+- **Update (2026-11-26, second session):**
+  - DS-16 re-tested in full and Reopened (lopsided 11.0% against the 10% cap; see the ticket).
+  - **Natural tear**, 4 min with the Clock full screen and tear "often" (kept short for the user's sake):
+    - one `tearIn` attempt 3 s after opening, rejected `busy` by the host's open grace, so no hole;
+    - no further tear in 4 min.
+    - fsck's 8 s repair delay is still unobserved on a natural tear. Next time, wait out the grace and keep the
+      sheet open longer, at a time the user isn't at the desk.
+  - **Mochi/fsck**: a 5 min sample (cut short by the wrap-up) showed no interaction between Orange and Mochi or
+    fsck. Filed as DS-23.
+    - Perf in that run: DeskSprite web median 13.9%, Xwayland 35.7%, gnome-shell 32.6%, 4.6 renders/s; the
+      desktop was busier (machine idle 85%).
+  - Built-ins were tested from a WidgetSystem worktree at HEAD 1d12783, not the folder with uncommitted Mochi
+    changes.
+  - **Next:**
+    - re-test DS-16 when it changes (200×L1 for lopsided);
+    - a longer natural tear run;
+    - a longer Mochi/fsck run;
+    - re-test DS-17 to DS-23 as they land.
