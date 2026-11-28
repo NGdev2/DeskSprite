@@ -26,7 +26,7 @@ const POPUPS = [
 // Levels past 5 keep the level-5 numbers (plus a little hp). Level 1 hits a bit harder per move
 // because it has far fewer moves (no drawn weapons, possession, kicks, ground pound or ultimate):
 // tuned with game.bench() so win rates rise smoothly with level (DS-9).
-const HP = [430, 300, 300, 300, 310], ARMOR = [0.12, 0.12, 0.15, 0.17, 0.19], DMG = [1.7, 1.77, 1.82, 1.56, 1.72], ULT = [0, 1.2, 1.4, 1.4, 1.4];
+const HP = [300, 300, 300, 300, 310], ARMOR = [0.12, 0.12, 0.15, 0.17, 0.19], DMG = [1.85, 1.77, 1.82, 1.56, 1.72], ULT = [0, 1.2, 1.4, 1.4, 1.4];
 const DODGE = [0.6, 0.6, 0.62, 0.65, 0.72], CANCEL = [0, 0, 0, 0.15, 0.4];
 const HOMING = [1.0, 1.3, 1.6, 1.8, 2.0], DOUBLE = [0.3, 0.45, 0.6, 0.75, 0.9];
 export function power(lvl) {
@@ -35,7 +35,7 @@ export function power(lvl) {
     hp: HP[i] + Math.max(0, k - 4) * 15,
     armor: ARMOR[i],                        // share of incoming damage he shrugs off
     dmg: DMG[i],
-    speed: 1 + k * 0.16,                    // decisions per second
+    speed: (1 + k * 0.16) * (k === 0 ? 1.3 : 1),   // decisions per second; level 1 trades hp for tempo (DS-16)
     dodge: DODGE[i],                        // chance to dodge a threat he sees
     react: Math.max(0.08, 0.26 - k * 0.04), // seconds before he reacts
     dodgeCd: Math.max(0.5, 1.3 - k * 0.15),

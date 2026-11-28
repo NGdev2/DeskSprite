@@ -578,8 +578,17 @@ export class Game {
       }
     }
     const allies = this.apps.filter((a) => a.alive).length;
-    if (!opts.noAllies) for (let i = allies; i < 2; i++) this.after(600 + i * 700, () => this.mode === 'fight' && this.summonApp(null, rand(100, this.w - 100)));
+    if (!opts.noAllies) for (let i = allies; i < 2; i++) this.after(600 + i * 700, () => this.mode === 'fight' && this.summonApp(this.starterKind(), rand(100, this.w - 100)));
     this.say(this.stick, line('fightStart'), { force: true });
+  }
+
+  // The 2 free starter allies: any app, except that a level-1 stickman only gets weak or normal
+  // ones (a strong or boss app makes a level-1 fight one-sided, DS-16). Your own summons are free.
+  starterKind() {
+    if (this.level > 1) return null;
+    const present = new Set(this.apps.map((a) => a.kind));
+    const pool = ARCHETYPES.filter((k) => !present.has(k) && ['weak', 'normal'].includes(tierOf(k, this.level)));
+    return pick(pool) || null;
   }
 
   endFight(winner) {
