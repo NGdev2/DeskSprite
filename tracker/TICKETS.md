@@ -2058,6 +2058,51 @@ agents, coordinated by the WidgetSystem session (the PM).
 - **History:**
   - 2026-11-26 · QA · Open · from the Mochi/fsck interaction run
 
+## DS-24 · Break reminders: after ~90 min of work Orange climbs onto the app you're using and asks for a break
+- **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM)
+- **Why:** most people running these widgets are programmers who forget to stop. The user wants Orange to step
+  in now and then, in character and with variety, and remind them to look away, stand up, walk, stretch, get air,
+  drink water.
+- **Behaviour:**
+  - **Timer on real activity, not wall time.** It counts active computer time and resets after a real break:
+    5+ min idle (no input), screen locked, or the user took the break Orange suggested. Default 90 min (setting:
+    off / 45 / 60 / 90 / 120). A short eye break is offered on its own, lighter clock (setting, default every
+    30–40 min: "20-20-20": look 6 m away for 20 s).
+  - **The scene:** Orange walks up and climbs onto the window that has focus (its title bar or top edge; see WS-29),
+    knocks on the glass or waves, and says one reminder from a varied pool. If the host can't reach above app
+    windows or can't know the focused window, the fallback is the top of his own layer plus a desktop
+    notification-free bubble near the screen centre top. Never steals keyboard focus, never blocks input.
+  - **Reminder kinds** (each with several lines and its own small animation, shuffle-bag so nothing repeats soon):
+    - eyes: look far away, blink, palming; Orange covers his eyes / looks out of a "window" he draws
+    - stand up and walk a few minutes; Orange marches in place
+    - stretch neck, shoulders, wrists; Orange does the stretch, so it can be copied
+    - quick exercise: 10 squats or push-ups; Orange does them and counts
+    - fresh air: open a window / step outside; water: drink a glass
+    - breathing: 4-7-8 or box breathing with a small expanding circle he holds
+  - **The user answers in one click** on his bubble: "Done" (he celebrates, timer resets), "In 10 min" (snooze, at
+    most twice, then he asks again more gently later), "Skip" (resets without fuss). Ignoring it: he waits ~1 min
+    and leaves on his own; no repeated nagging, no guilt, no streak shaming (design lesson: avoid guilt mechanics).
+  - **When not to interrupt:** a full-screen app or a full-screen widget is in front, GNOME Do Not Disturb is on,
+    screen sharing or a call is likely (setting: "Quiet while full screen" default on), quiet hours, during a
+    DeskSprite fight. Then it waits until the next calm moment (with a cap, so it isn't lost forever).
+  - **Optional "break mode":** if the user clicks "Let's do it", Orange runs a 2–5 min guided break (stretch
+    sequence with a countdown), then goes back to chill.
+  - **Stats, kind and private:** breaks taken today / this week in the nest panel, stored locally only.
+- **Settings:** on/off, interval, eye breaks on/off and interval, kinds to include, quiet hours, quiet while full
+  screen, climb onto the focused app (on/off).
+- **Depends on:** WS-29 (host: idle time, focused-window rectangle, and a way to draw above app windows). Without
+  WS-29 the feature still works in its fallback form (reminders on the widget layer).
+- **Acceptance:**
+  - With interval set to 2 min for testing: after 2 min of simulated activity Orange appears (on the focused app if
+    WS-29 is available), shows a reminder with Done / In 10 min / Skip, and each button behaves as described.
+  - Idle 5+ min or locking the screen resets the timer; a full-screen app or DND postpones the reminder.
+  - 20 reminders in a row show at least 15 different lines across at least 5 kinds, with no line repeated.
+  - Zero cost while waiting: no timers faster than ~1/min for the break clock, 0 extra paints between reminders.
+  - Never takes keyboard focus or covers the focused app's content (only its top edge), and nothing is sent off
+    the machine.
+- **History:**
+  - 2026-11-28 · PM · Open · user request: break and eye-strain reminders, Orange climbs onto the focused app
+
 ## QA resume notes (2026-11-26)
 - **Exploratory session, done:**
   - 28 min of chill with perf (DS-17, DS-18, DS-21);
