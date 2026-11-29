@@ -150,14 +150,29 @@ export const STICK = {
   doodle: ['Look what I drew!', 'Art!', 'Do you like it?'],
 };
 
+// Shuffle bags: every line of a pool comes up once before any repeats, and a refilled bag never
+// starts with the line just said (DS-18).
+const bags = new Map();
+function fresh(key, pool) {
+  let b = bags.get(key);
+  if (!b || !b.left.length) {
+    const left = pool.slice().sort(() => Math.random() - 0.5);   // drawn from the end
+    if (left.length > 1 && left[left.length - 1] === b?.last) left.unshift(left.pop());
+    b = { left, last: b?.last };
+    bags.set(key, b);
+  }
+  b.last = b.left.pop();
+  return b.last;
+}
+
 export function line(group, vars = {}) {
-  const s = pick(STICK[group] || ['…']);
+  const s = fresh('stick:' + group, STICK[group] || ['…']);
   return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '?');
 }
 
 export function appLine(kind, group) {
   const a = APPS[kind];
-  return pick((a && a[group]) || ['…']);
+  return fresh(kind + ':' + group, (a && a[group]) || ['…']);
 }
 
 // Short scripted exchanges between the stickman and an app, used when they meet.

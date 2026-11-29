@@ -116,7 +116,7 @@ export class AppActor {
     this.say(pick(['…yes, master.', 'MUST… OBEY… STICKMAN…', 'Why am I doing this?!']));
   }
 
-  say(text) { this.g.say(this, text); }
+  say(text, opts) { return this.g.say(this, text, opts); }
 
   // ------------------------------------------------------------ update
   update(dt) {
@@ -270,9 +270,9 @@ export class AppActor {
       pick(['Do you ever wonder why we have legs now?', 'I think the stickman is kind of cool.', 'The Animator clicked me today!']),
       appLine(this.kind, 'idle'),
     ]);
-    this.say(opener);
     b.talkT = rand(20, 40);
-    g.after(2300, () => b.alive && b.say(pick([appLine(b.kind, 'idle'), 'Haha, true.', 'Don\'t tell the antivirus.', pick(['Same.', 'Totally.', 'Shh, he\'s listening.'])])));
+    if (!this.say(opener)) return;   // no opener, no reply
+    g.after(2300, () => b.alive && b.say(pick(g.unsaid(b, [appLine(b.kind, 'idle'), 'Haha, true.', 'Don\'t tell the antivirus.', 'Same.', 'Totally.', 'Shh, he\'s listening.'])), { reply: true }));
   }
 
   eatNearby(fightOnly) {

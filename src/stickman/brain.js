@@ -71,11 +71,14 @@ export class Brain {
 
   get needs() { return this.g.stats; }
 
-  say(text, force) {
-    if (!this.g.settings.talk && !force) return;
-    if (this.talkCd > 0 && !force) return;
-    this.talkCd = rand(3, 6);
-    this.g.say(this.s, text);
+  // important: the user triggered it (or it's a prompt), so it skips the chill talk budget and the
+  // talk cooldown. The cooldown only starts when a line was actually spoken.
+  say(text, force, important = false) {
+    if (!this.g.settings.talk && !force) return false;
+    if (this.talkCd > 0 && !force && !important) return false;
+    const spoken = this.g.say(this.s, text, { force, important });
+    if (spoken) this.talkCd = rand(3, 6);
+    return spoken;
   }
 
   update(dt) {
@@ -321,13 +324,13 @@ export class Brain {
         phase = 1; a.t2 = 0;
         const L = APPS[app.kind];
         const ex = pick([
-          [`Hey ${app.name}! ${pick(['How\'s it going?', 'What\'s new?', 'Wanna hang out?'])}`, pick(L.idle)],
-          [pick(['Wanna see a backflip?', 'Race you!', 'Tag, you\'re it!']), pick(L.stick)],
-          [`${app.name}, do you think the Animator likes me?`, pick(['They keep dragging you around, so… maybe?', 'I mean… they haven\'t deleted you.', pick(L.idle)])],
-          [pick(line('chill') ? [line('chill')] : ['…']), pick(L.idle)],
+          [`Hey ${app.name}! ${pick(['How\'s it going?', 'What\'s new?', 'Wanna hang out?'])}`, L.idle],
+          [pick(['Wanna see a backflip?', 'Race you!', 'Tag, you\'re it!']), L.stick],
+          [`${app.name}, do you think the Animator likes me?`, ['They keep dragging you around, so… maybe?', 'I mean… they haven\'t deleted you.', ...L.idle]],
+          [line('chill'), L.idle],
         ]);
-        this.say(ex[0], true);
-        g.after(2200, () => app.alive && app.say(ex[1]));
+        // the reply is never dropped, so it picks a line the app hasn't said lately
+        if (this.say(ex[0], true)) g.after(2200, () => app.alive && app.say(pick(g.unsaid(app, ex[1])), { reply: true }));
         a.flip = chance(0.3);
         return false;
       }
@@ -506,7 +509,7 @@ export class Brain {
     this.challengeT = 15;
     g.challenge = true;
     s.stop();
-    this.say(line('challenge'), true);
+    this.say(line('challenge'), true, true);
     g.fx.burst(s.head.x, s.head.y - 20, { count: 6, color: '#ff4d4d', type: 'text', text: '!', speed: 80, life: 1, size: 18, gravity: 0 });
   }
 
@@ -531,7 +534,7 @@ export class Brain {
     const N = this.needs;
     N.anger = clamp(N.anger + 9, 0, 100);
     this.s.play('hurt', 0.3);
-    this.say(N.anger > 55 ? line('angry') : line('poked'), true);
+    this.say(N.anger > 55 ? line('angry') : line('poked'), true, true);
   }
   onPet() {
     const N = this.needs, g = this.g, s = this.s;
@@ -539,19 +542,19 @@ export class Brain {
     N.anger = clamp(N.anger - 8, 0, 100);
     s.play('cheer', 0.9);
     g.ctx.particles.burst({ x: s.head.x, y: s.head.y - 10, preset: 'hearts', count: 6 });
-    this.say(line('petted'));
+    this.say(line('petted'), false, true);
     g.addXp(1);
   }
   onThrown(speed) {
     const N = this.needs;
     this.act = null;
-    if (speed > 900) { N.anger = clamp(N.anger + 12, 0, 100); this.say(line('thrown'), true); }
+    if (speed > 900) { N.anger = clamp(N.anger + 12, 0, 100); this.say(line('thrown'), true, true); }
     else N.fun = clamp(N.fun + 3, 0, 100);
   }
   onLanded(hard) {
     if (this.s.slamming) return this.onSlamLand();
     if (this.g.mode === 'fight') return;
-    if (hard) { this.s.st.dizzy = 1.8; this.say(line('landed'), true); }
+    if (hard) { this.s.st.dizzy = 1.8; this.say(line('landed'), true, true); }
   }
 
   // ================================================================ fight

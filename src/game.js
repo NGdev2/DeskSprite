@@ -21,6 +21,9 @@ import { clamp, rand, pick, chance, dist, TAU } from './util.js';
 // screen on every change, so this is the main cost of an awake stickman: measured (DS-11) about
 // 18% of a core at 15 fps vs 14% at 10 fps, with 7.5% while he sleeps.
 const CALM_FPS = 10;
+// Chill talk (DS-18): a calm shared budget, and nobody repeats a line within 5 minutes. Lines the
+// user triggers, important prompts and replies to a conversation that started skip the budget.
+const TALK_RATE = 3 / 60, TALK_BURST = 2, TALK_MEMORY = 300;   // lines/s on average, burst, s
 const DEFAULT_STATS = { energy: 85, fun: 70, food: 75, anger: 0, xp: 0, level: 1, wins: 0, losses: 0, fights: 0, bonds: {}, apps: [] };
 const FAKE_FILES = [
   { name: 'homework_final_v3.docx', kind: 'file' },
@@ -379,9 +382,11 @@ export class Game {
 
   sfx(name) { this.sound.play(name); }
 
+  // Returns whether the line was spoken (chill talk can be dropped by the budget or the memory).
   say(entity, text, opts = {}) {
-    if (!text) return;
-    if (!this.settings.talk && !opts.force && entity === this.stick && this.mode !== 'fight') return;
+    if (!text) return false;
+    if (!this.settings.talk && !opts.force && entity === this.stick && this.mode !== 'fight') return false;
+    if (this.mode === 'chill' && !this.talkOk(entity, text, opts)) return false;
     const el = this.hit?.anchorFor(entity);
     const prev = this.bubbles.get(entity);
     try { prev?.close(); } catch { /* bubble already gone */ }
@@ -393,6 +398,33 @@ export class Game {
     } catch { /* host without bubbles */ }
     if (entity.saying !== undefined || entity instanceof AppActor) entity.saying = 0.6;
     this.sfx('blip');
+    return true;
+  }
+
+  // The lines of `list` this speaker hasn't said in the last 5 min (all of them if none are left):
+  // replies pick from these, since a reply is never dropped.
+  unsaid(entity, list) {
+    const mem = this.said?.get(entity === this.stick ? 'stick' : entity.id);
+    const left = mem ? list.filter((t) => this.t - (mem.get(t) ?? -1e9) >= TALK_MEMORY) : list;
+    return left.length ? left : list;
+  }
+
+  talkOk(entity, text, opts) {
+    const key = entity === this.stick ? 'stick' : entity.id;
+    let mem = this.said?.get(key);
+    if (!mem) { (this.said ||= new Map()).set(key, mem = new Map()); }
+    // only unprompted chill talk is ever dropped: lines the user triggered and replies always speak
+    const prompted = opts.important || opts.reply;
+    if (!prompted && this.t - (mem.get(text) ?? -1e9) < TALK_MEMORY) return false;
+    if (!prompted) {
+      this.talkTokens = Math.min(TALK_BURST, (this.talkTokens ?? TALK_BURST) + (this.t - (this.talkAt ?? this.t)) * TALK_RATE);
+      this.talkAt = this.t;
+      if (this.talkTokens < 1) return false;
+      this.talkTokens -= 1;
+    }
+    mem.set(text, this.t);
+    if (mem.size > 40) for (const [k, t] of mem) if (this.t - t > TALK_MEMORY) mem.delete(k);
+    return true;
   }
 
   addObject(o) {
@@ -412,7 +444,7 @@ export class Game {
       S.level++;
       const h = this.stick.head;
       this.ctx.particles.burst({ x: h.x, y: h.y, preset: 'confetti', count: 40 });
-      this.say(this.stick, `Level ${S.level}! ${S.level === 2 ? 'I learned to draw weapons and possess apps.' : S.level === 3 ? 'Fire weapons and fake errors unlocked.' : S.level === 4 ? 'Double energy blast!' : 'I feel stronger.'}`, { force: true });
+      this.say(this.stick, `Level ${S.level}! ${S.level === 2 ? 'I learned to draw weapons and possess apps.' : S.level === 3 ? 'Fire weapons and fake errors unlocked.' : S.level === 4 ? 'Double energy blast!' : 'I feel stronger.'}`, { force: true, important: true });
       this.save();
     }
   }

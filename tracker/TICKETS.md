@@ -1904,7 +1904,7 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 2026-11-29 · QA · Accepted · pet wakes him (awake and dormant); fight mid-nap works; daytime A/B vs HEAD unchanged apart from the cooldown; night naps 147–174 s, no line repeats within 5 min
 
 ## DS-18 · Chill talk is too frequent and repeats lines minutes apart
-- **Type:** UX / fun · **Severity:** Medium · **Status:** In Progress · **Reporter:** QA
+- **Type:** UX / fun · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
 - **Observation** (28 min of chill, the stickman and 4 apps):
   - 262 lines, 9.4 per minute (5.5 from the stickman), but only 113 distinct.
   - Most repeated:
@@ -1985,10 +1985,167 @@ agents, coordinated by the WidgetSystem session (the PM).
        working tree, with one counter wrapper only.
     2. Record web %, host paints/s and spoken lines/min.
     3. Then In Review.
+- **Dev notes (round 2, perf "after" done):**
+  - Real-time A/B on the same host build: a frozen copy of the WidgetSystem working tree with the host paint
+    counter, instance on port 47841, all dirs in `scratchpad/dsdev`.
+    - Scene: day 14:00 pinned, 4 apps, "away" pinned, naps disabled on both sides so he stays awake, a 30 s
+      warm-up after setup, then 8 × 30 s per side.
+    - "Before" is DeskSprite HEAD (`git archive`); "after" is the working tree (DS-17 + DS-18).
+
+    | | before | after |
+    |---|---|---|
+    | spoken lines/min | 11.9 (3.9–19.7) | 4.1 (2.0–5.9) |
+    | host paints/s | 8.3 (6.1–15.6) | 6.7 (5.4–8.0) |
+    | own web CPU, mean (median) | 10.4% (9.2) | 9.5% (8.9) |
+    | host CPU | 7.4% | 6.9% |
+    | canvas renders/s | 4.5 | 4.35 |
+    | iGPU busy (system-wide) | 52% | 54% |
+    | machine load | 3.6–4.9 busy cores | 1.2–3.4 |
+
+    - About 1.6 fewer host paints per second, from fewer speech bubbles. At WS-23's ~0.9% of a core per
+      visible frame, that's roughly 1.4 points of shared CPU, plus iGPU.
+    - The iGPU figure is system-wide and dominated by other agents' instances, so it's not evidence either way.
+  - Acceptance:
+    - ≤ ~4 lines/min with 4 apps: simulation 3.6 (day, 20 min) and 2.6 (night, 28 min); real time 4.1.
+    - No speaker repeats a line within 5 min: 0 in both simulations.
+- **Review (frozen snapshot vs HEAD d500dc8; only DS-18 files differ):**
+  - What's right:
+    - **Bags:** `fresh()` (`lore.js`) draws every line of a pool once before a refill. A refilled bag never
+      starts with the line just said, so there's no back-to-back repeat across the bag boundary. A line can
+      still come back 2–3 draws later across the boundary; the 5-minute memory is what prevents that. The
+      `sort(() => Math.random() - 0.5)` shuffle is slightly biased, which is harmless here.
+    - **Budget:** `talkOk()` (`game.js`) runs only in `mode === 'chill'`, so fights and the result screen are
+      untouched. It is a token bucket (3/min, burst 2), and `important` and `reply` lines skip it.
+    - **Openers:** `chatWith` and `actChat` schedule the reply only if the opener was actually spoken, so a
+      dropped opener never leaves a reply behind.
+    - **Flags:** poke, pet, thrown, landed, the challenge, level-up and an app click are marked `important`.
+    - The real-time A/B (lines/min 11.9 → 4.1, host paints/s 8.3 → 6.7) and the simulation numbers meet the
+      acceptance.
+  - **Problem 1, user-triggered lines can still be dropped.** In `talkOk()` the 5-minute memory check comes
+    *before* the `important`/`reply` exemption. A user-triggered line that repeats within 5 minutes is silently
+    dropped. Pools are short (4 `petted` lines, 4 idle lines per app), so the 5th pet or app click within 5
+    minutes gets no answer.
+    - Reproduced live (isolated instance, port 47880, copies of the snapshots): 7 pets 7 s apart (fast-forward).
+      5 reached `game.say()`; the other two were held back by `brain.say`'s existing 3–6 s `talkCd`.
+    - The 5th, "That tickles!", already said within 5 min, returned `false`: no bubble for that pet.
+    - Replies are affected the same way: a reply that repeats within 5 minutes (the fixed "Same." / "Totally." /
+      "Haha, true.", `pick(L.idle)`, `pick(L.stick)`) is dropped after its opener was spoken, leaving a
+      dangling opener.
+  - **Problem 2:** clicking a sleeping stickman (`hitboxes.js`, the `entity.action?.name === 'sleep'` branch)
+    says its wake line through `g.say()` without `important`, so the budget or the memory can swallow it.
+  - **Required changes:**
+    1. Never drop `important` or `reply` lines. For those, skip the memory check (still recording the line), or
+       draw another line from the same bag when the drawn one is fresh in memory. Only unprompted chill talk
+       should be dropped.
+    2. Mark the sleeping-stickman click line `important`.
+  - Notes (non-blocking):
+    - `brain.say()` sets `talkCd` even when `game.say()` dropped the line, so a dropped chill line still
+      blocks the next one for 3–6 s. Set it only when the line was spoken.
+    - `onPet` passes `force = false`, so a pet within `talkCd` of another stick line has always been silent
+      (pre-existing). Consider letting `important` bypass `talkCd` too.
+- **Dev notes (round 3, review fixes):**
+  - **Problem 1, prompted lines dropped:**
+    - In `talkOk()` the 5-minute memory now applies only to unprompted chill talk. `important` lines (the user
+      triggered them) and `reply` lines always speak, and are still recorded.
+    - So that replies don't repeat anyway, they pick from a new `game.unsaid(entity, list)`: the lines this
+      speaker hasn't said in 5 min (all of them if none are left). That's the reviewer's "draw another line"
+      option.
+    - The `actChat` and `chatWith` replies are now lists picked at reply time.
+  - **Problem 2:** clicking a sleeping stickman says its wake line as `important` (`hitboxes.js`).
+  - **Notes, both done:** `brain.say()` starts `talkCd` only when the line was actually spoken, and `important`
+    lines skip `talkCd`, so a pet always answers.
+  - **Hunks, all DS-18:**
+    - `src/game.js`: `unsaid()`, and the `prompted` lines in `talkOk()`;
+    - `src/stickman/brain.js`: `say()`, and the `actChat` opener/reply block;
+    - `src/actors/app.js`: the `chatWith` reply line;
+    - `src/ui/hitboxes.js`: the sleeping-stick click line.
+    - (DS-19's hunks are separate: in `game.js` the 250 ms `ctx.every` in `start()` and the `refreshWidgets()`
+      line in `step()`; the ride code in `stickman.js` and `app.js`.)
+  - **Verified** (isolated instance, fast-forward):
+    - 7 pets 7 s apart: all 7 spoke; one pet line came up twice within 5 min and still spoke;
+    - a repeated `reply` line: spoken both times;
+    - a repeated unprompted line: the second was dropped, as intended;
+    - clicking him while he sleeps: spoken.
+    - Day simulation, 20 min, 4 apps: 4.0 lines/min (20 of the 80 lines were replies), 0 repeats within 5 min,
+      60 distinct lines.
+- **Review (round 2, frozen snapshot; DS-18 hunks only, DS-19's 250 ms timer/refreshWidgets/ride hunks ignored):**
+  - **Must-fix 1 done:**
+    - `talkOk()` applies the 5-minute memory and the budget only to unprompted talk. `important` and `reply`
+      lines always speak, and they're still recorded, so unprompted talk won't repeat them soon after.
+    - Replies pick from `game.unsaid(entity, list)`: the lines that speaker hasn't said in 5 min, or the whole
+      list if all are recent. That's used in `actChat` and `chatWith`.
+  - **Must-fix 2 done:** the sleeping-stickman click line is `important`.
+  - **Also done:** `brain.say()` starts `talkCd` only when a line was spoken, and `important` lines skip it.
+  - **Unchanged and still correct:**
+    - the bags in `lore.js`;
+    - a reply is scheduled only when its opener spoke;
+    - `talkOk` runs only in chill, so fights are untouched.
+  - **Live** (isolated instance, port 47880, copies of the snapshots, fast-forward):
+    - 8 pets 1 s apart: 8 of 8 spoken.
+    - 7 `important` app lines 1 s apart, including identical text: 7 of 7 spoken.
+    - 6 forced app-to-app chats: the openers that spoke got their reply (2 of 2 spoken, different lines). The
+      rest were dropped as unprompted openers, correctly with no reply scheduled.
+  - Note (non-blocking): `chatWith` builds its reply list with `appLine(b.kind, 'idle')`, which draws from b's
+    bag even when another reply is picked, so that line is skipped for this round of the bag. Harmless.
+  - Verdict: Ready for QA.
+- **QA (2026-11-29): Accepted.** No partial notes from the interrupted run were in this section; this is a full run.
+  - Method: isolated instances of the WidgetSystem host from the snapshot (ports 47877/47878, real windows, host
+    paint counter), DeskSprite HEAD (`git archive` of d500dc8) as control A and the snapshot's working tree as B.
+    Hour pinned to 14:00 (23:00 for the night run), "surprise fights" off, naps off (so he stays awake and talks as
+    much as possible), 4 apps (Foxy, Bash, Binny, Folda). `game.say()` is wrapped to log every call with game time,
+    speaker, flags and whether it was spoken. DS-19's ride code (an extra 250 ms timer and `refreshWidgets()` in
+    `step()`) is in the snapshot and in every B number below.
+  - **Talk rate and repeats, fast-forward** (lines spoken per game minute; repeats = same speaker, same line, within
+    300 s):
+
+    | run | A (HEAD) lines/min (stick) | A repeats | B lines/min (stick) | B repeats | B distinct |
+    |---|---|---|---|---|---|
+    | day, 20.6 min | 13.2 (5.4) | 110 | **3.9** (1.7) | **0** | 61 |
+    | day, 20.5 min | 13.3 (5.3) | 117 | **3.8** (1.5) | **0** | 65 |
+    | night, 27.7 min | 12.3 (4.4) | 154 | **4.1** (1.6) | **0** | 83 |
+
+    About a fifth of B's lines are replies (17–32 per run), which are exempt from the budget. The budget refused
+    167–211 unprompted attempts per run.
+  - **Real time, B**, two runs of ~6 min each (the same sessions as the CPU test below): 4.0 and 4.3 lines/min,
+    0 repeats; the per-minute rate in the 60 s windows was 3.0–5.0 (A: 8–15).
+  - **Pets, clicks, pokes and app clicks always answer** (the real `hit.click()` path, with the talk budget forced to
+    0 and the pool repeating): 14 of 14 pets (4 distinct lines, so repeats within 5 min spoke); 5 of 5 pokes (three
+    clicks); 6 of 6 clicks on each of the 4 apps; 5 of 5 fast throws; 5 of 5 hard landings; 4 of 4 clicks on the
+    sleeping stickman (wake line).
+  - **Replies never dangle:** every spoken opener got its reply and no reply came without an opener.
+    - Natural runs: replies scheduled = replies spoken (18/18, 66/66 over the sessions, 5/5 and 7/7 real time).
+    - Forced app-to-app chats: budget empty, 12 of 12 openers dropped, 0 replies, 0 orphans; budget full, 12 of 12
+      openers spoken, 12 replies.
+    - Forced stickman chats (`actChat`): budget empty, 8 of 8 openers dropped, 0 replies; budget full, 8 of 8 and
+      8 replies.
+  - **Fights unaffected:** an autopilot level 3 fight, 70 s of fast-forward, both sides: A 73 lines in 82 s (23 from
+    him), B 77 lines in 77 s (18 from him), none dropped on B; both still running, damage taken 288 vs 248.
+  - **CPU and paints/s, real time**, A and B running at the same time on the same host build, away pinned (5 fps
+    repaint state), 4 apps, 30 s warm-up, then 4 × 60 s. Two rounds with the slots swapped (the first has A in
+    slot 1, the second B in slot 1). Machine load average 1.3–3.1 (the user's session and other agents' instances),
+    which hits both sides alike:
+
+    | | web process % | host % | host paints/s | lines/min |
+    |---|---|---|---|---|
+    | A (HEAD), round 1 | 9.4 | 6.9 | 7.2 | 10.7 |
+    | B (snapshot), round 1 | 9.2 | 6.6 | 6.6 | 3.5 |
+    | A (HEAD), round 2 | 9.3 | 6.9 | 7.4 | 12.2 |
+    | B (snapshot), round 2 | 8.9 | 6.3 | 6.6 | 4.2 |
+
+    B is 0.2–0.4 points of web CPU, 0.3–0.5 of host CPU and about 0.6–0.8 paints/s below HEAD, in both slot orders,
+    even with DS-19's timer included. The window-to-window noise is about ±1 point of web CPU, so the CPU
+    difference is within noise; the paint drop is consistent (fewer bubbles).
+  - Not tested: a real mouse; the real-time check of 5-minute repeats is limited to ~6 min per run (the fast-forward
+    runs cover 20–28 min).
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
   - 2026-11-26 · developer · Open · baseline measured and plan written; not started
   - 2026-11-28 · developer · In Progress · shuffle bags + chill talk budget + 5-min per-speaker memory: sim day 11.6 → 3.6 lines/min, repeats 91 → 0; real-time perf "after" still to measure
+  - 2026-11-29 · developer · In Review · real-time A/B: lines 11.9 → 4.1/min, host paints 8.3 → 6.7/s, web 10.4 → 9.5%
+  - 2026-11-29 · reviewer · In Progress · bags, budget and opener/reply gating sound, fight untouched; must-fix: the 5-min memory still drops user-triggered and reply lines (5th pet went silent live); sleeping-stick click line not important
+  - 2026-11-29 · developer · In Review · review fixed: prompted/reply lines never dropped (replies pick unsaid lines), sleeping click important, talkCd only when spoken; sim 4.0 lines/min, 0 repeats
+  - 2026-11-29 · reviewer · Ready for QA · round 2: both must-fixes done; prompted lines and replies never dropped (8/8 pets, 7/7 app clicks, replies 2/2 live); fight untouched
+  - 2026-11-29 · QA · Accepted · 3.8–4.1 lines/min (HEAD 12–13), 0 repeats in 20/20/28 min, pets/pokes/clicks answer 100%, replies never dangle, fights unchanged, CPU within noise and paints 6.6/s vs 7.2–7.4 (load 1.3–3.1)
 
 ## DS-19 · Dragging a widget he stands on doesn't carry him; he teleports or gets flung
 - **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA

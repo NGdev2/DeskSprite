@@ -158,10 +158,10 @@ export class Hitboxes {
       this.clicks = this.clicks.filter((t) => now - t < 1400);
       this.clicks.push(now);
       if (this.clicks.length >= 3) { g.brain.onPoke(); this.clicks = []; }
-      else if (entity.action?.name === 'sleep') { entity.cancelAction(); g.brain.act = null; g.say(entity, pick(['Huh?! I\'m up, I\'m up!', '*yawn* What?'])); }
+      else if (entity.action?.name === 'sleep') { entity.cancelAction(); g.brain.act = null; g.say(entity, pick(['Huh?! I\'m up, I\'m up!', '*yawn* What?']), { important: true }); }
       else g.brain.onPet();
     } else if (kind === 'app') {
-      entity.say(appLine(entity.kind, 'idle'));
+      entity.say(appLine(entity.kind, 'idle'), { important: true });   // you clicked it: it answers
       if (entity.mode === 'ground') { entity.vy = -380; entity.mode = 'air'; }
     } else if (kind === 'file') {
       entity.knock(rand(-60, 60), -260);
