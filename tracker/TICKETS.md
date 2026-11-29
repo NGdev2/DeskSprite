@@ -1731,7 +1731,7 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 2026-11-28 · QA · Accepted · 200×L1: 18.5% wins, 6.0% lopsided, median 101.5 s, none < 45 s or > 150 s; L1 starters 60/60 weak/normal; real-time L1 103.5 s, fair
 
 ## DS-17 · At night he naps in 10-second loops, yawning and stretching every time
-- **Type:** Bug · **Severity:** Medium · **Status:** Ready for QA · **Reporter:** QA
+- **Type:** Bug · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA
 - **Observation:**
   - 28 minutes of real-time chill, 23:31–23:59, so in night mode. 22 naps:
     - 8–12 s each once his energy was 94–100;
@@ -1862,12 +1862,46 @@ agents, coordinated by the WidgetSystem session (the PM).
     - a fight started mid-nap works;
     - daytime (hour 14) behaviour unchanged: nap count, early wake after 20 s, activity mix.
   - Status stays Ready for QA.
+- **QA (finished):**
+  - Setup: copies of the new frozen snapshot (`scratchpad/snap/DeskSprite`, host from `scratchpad/snap/WidgetSystem`).
+    Isolated instance on port 47851 with the XDG and `WIDGETSYSTEM_*` dirs isolated. For the A/B, a second instance
+    on 47852 runs DeskSprite HEAD (pre-DS-17, via `git archive`). The hour is pinned in the page. The snapshot also
+    carries early DS-18 talk-budget code; it didn't interfere.
+  - **Petting wakes him:**
+    - mid-nap (render loop running): `pet()` ended the nap at once, he went on to dance, and `napAt` was set to
+      +240 s;
+    - while dormant: the same; he woke and walked off, with `napAt` +240 s.
+  - **A fight started mid-nap** (dormant at the time) works: `mode: fight`, 3 of his moves in the first 4 s,
+    6 by 8 s.
+    - Minor and harmless: that path doesn't set the nap cooldown (`napAt` stays 0), so he may nap again soon after
+      the fight.
+  - **Daytime A/B** (hour 14, 4 apps, dozing disabled, 20 min fast-forward, snapshot vs HEAD):
+
+    | energy | snapshot naps (length s) | HEAD naps (length s) | distinct activities |
+    |---|---|---|---|
+    | 95 | 2 (37, 40), 246 s apart | 0 | 24 vs 22 |
+    | 45 | 4 (69, 68, 28, 42), 255–452 s apart | 6 (25–64), 127–345 s apart | 23 vs 23 |
+
+    - Time asleep is similar (207 vs 235 s at energy 45), and the activity mix is unchanged.
+    - The only difference is the intended 3-minute cooldown, which spaces day naps out.
+    - At energy 99.5 a forced day nap ended after exactly 20 s, with a 180 s cooldown.
+    - The 2-vs-0 at energy 95 is a single 20-minute sample at the unchanged day weight of 0.5.
+  - **Night**, from the earlier note:
+    - fast-forward: 4 naps of 147–174 s, 419–498 s apart, no sleepy or wake line repeated within 5 min;
+    - real time: one ~100 s nap, mostly dormant.
+  - **Perf**, night chill awake on this snapshot: web 6.8–10.8%, host 4.6–7.8%, 5–7 host paints/s. The desktop
+    was busy with other agents (machine idle 72–76%). Dormant numbers are in the earlier note (web 2.4%,
+    ~1 paint/s). Nothing here touches the fight loop.
+  - **Verdict: Accepted.** Night naps last ≥ 60 s (90–180 s) with no 10-second loops, sleepy and wake lines don't
+    repeat within 5 min, petting wakes him, a fight mid-nap works, and daytime is unchanged apart from the
+    intended cooldown.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
   - 2026-11-26 · developer · In Progress · parked: nap fix applied and verified in simulation (25 → 3 naps per 28 night-min); perf after and line-repeat check still to do
   - 2026-11-28 · developer · In Review · 28 night-min sim: naps 17 → 3 (≥ 506 s apart, ≥ 90 s long), asleep 19 → 28%; real-time perf A/B within noise
   - 2026-11-28 · reviewer · Ready for QA · nap weight/cooldown/duration verified in a 28 night-min sim (3 naps, 125–143 s long, 388/466 s apart); pet and fight wake him; daytime unchanged
   - 2026-11-28 · QA · Ready for QA (unchanged) · in progress: night naps 147–174 s, starts 419–498 s apart, no sleepy/wake repeats within 5 min; pet-wake, fight-mid-nap and daytime still to test
+  - 2026-11-29 · QA · Accepted · pet wakes him (awake and dormant); fight mid-nap works; daytime A/B vs HEAD unchanged apart from the cooldown; night naps 147–174 s, no line repeats within 5 min
 
 ## DS-18 · Chill talk is too frequent and repeats lines minutes apart
 - **Type:** UX / fun · **Severity:** Medium · **Status:** In Progress · **Reporter:** QA

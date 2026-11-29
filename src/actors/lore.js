@@ -122,7 +122,8 @@ export function tierOf(kind, level = 1) {
 export const STICK = {
   chill: ['Nice desktop you got here.', 'I live here now.', 'Hmm, what does this button do?', 'Just vibing.', 'Is it me or is this wallpaper moving?', 'Your windows are very comfy.', '*whistles*'],
   bored: ['Booored.', 'Play with me!', 'Hey. Hey. Hey. Hey you.', 'I could draw something…', 'Want to fight? Just asking.'],
-  sleepy: ['*yawn*', 'Five more minutes…', 'Getting sleepy…'],
+  sleepy: ['*yawn*', 'Five more minutes…', 'Getting sleepy…', 'Just resting my eyes.', 'Nap time. Wake me if anything explodes.'],
+  wake: ['*yaaawn* Good nap.', '*stretch*', 'Mmm… what did I miss?', 'I\'m up! I was never asleep.', 'Did I snore? I didn\'t snore.'],
   hungry: ['I could eat a whole JPEG.', 'Feed me! (button\'s on my nest)', 'My stomach is making dial-up noises.'],
   fed: ['Crunchy!', 'Mmm, pixels.', 'Delicious. More?', 'Om nom nom.'],
   petted: ['Hehe.', 'That tickles!', '♥', 'Okay, okay, you\'re my favorite.'],

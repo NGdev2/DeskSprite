@@ -139,10 +139,13 @@ export class Brain {
     const ball = g.objects.find((o) => o.kind === 'ball' && !o.dead);
     const apps = g.apps.filter((a) => a.alive);
     const files = g.objects.filter((o) => o.kind === 'file' && !o.broken);
+    // naps: a tired stickman sleeps soon; at night he's drowsy, but after a nap he stays up a while
+    const napOk = g.t > (this.napAt || 0);
+    const napW = N.energy < 25 ? 40 : !napOk ? 0 : night ? (N.energy < 90 ? 12 : 3) : N.energy < 50 ? 4 : 0.5;
     const opts = [
       { w: cookie ? 50 : 0, f: () => this.actEat(cookie) },
       { w: ball ? 25 + (100 - N.fun) * 0.3 : 0, f: () => this.actBall(ball) },
-      { w: N.energy < 25 ? 40 : night ? 12 : N.energy < 50 ? 4 : 0.5, f: () => this.actSleep() },
+      { w: napW, f: () => this.actSleep() },
       { w: 14, f: () => this.actWander() },
       { w: 6, f: () => this.actIdle() },
       { w: g.widgetPlatforms().length ? 8 : 0, f: () => this.actSit() },
@@ -232,17 +235,21 @@ export class Brain {
     }, { max: 40, end: () => { s.sitting = false; if (s.action?.name === 'sit') s.cancelAction(); } });
   }
 
+  // At night a nap is a real sleep (1.5–3 min); by day he wakes once rested, but not before 20 s.
+  // Either way the next nap waits a few minutes, so a rested stickman doesn't doze off in a loop.
   actSleep() {
     const s = this.s, g = this.g, N = this.needs;
+    const hour = new Date().getHours(), night = hour >= 23 || hour < 6;
     this.say(line('sleepy'));
-    const dur = rand(25, 70);
+    const dur = night ? rand(90, 180) : rand(25, 70);
     s.play('sleep', dur, { hold: true });
     this.start('sleep', (dt, a) => {
       if (!g.dormant && chance(dt * 0.6)) { const h = s.head; g.fx.zzz(h.x + 6, h.y - 8); }
-      return a.t > dur || (N.energy > 98 && a.t > 10) || s.action?.name !== 'sleep';
-    }, { max: 90, end: () => {
+      return a.t > dur || (!night && N.energy > 98 && a.t > 20) || s.action?.name !== 'sleep';
+    }, { max: 200, end: () => {
+      this.napAt = g.t + (night ? 240 : 180);
       if (s.action?.name === 'sleep') s.cancelAction();
-      if (!s.disabled) { s.play('stretch', 1.6); this.say(pick(['*yaaawn* Good nap.', '*stretch*', 'Mmm… what did I miss?'])); }
+      if (!s.disabled) { s.play('stretch', 1.6); this.say(line('wake')); }
     } });
   }
 
