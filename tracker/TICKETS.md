@@ -2148,7 +2148,7 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 2026-11-29 · QA · Accepted · 3.8–4.1 lines/min (HEAD 12–13), 0 repeats in 20/20/28 min, pets/pokes/clicks answer 100%, replies never dangle, fights unchanged, CPU within noise and paints 6.6/s vs 7.2–7.4 (load 1.3–3.1)
 
 ## DS-19 · Dragging a widget he stands on doesn't carry him; he teleports or gets flung
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
 - **Repro:** put him on Mochi's widget, then move it with `inst.moveTo()`.
 - **Observation:**
   - **Smooth drag** (12 px right and 5 px up every 33 ms, 40 steps):
@@ -2162,20 +2162,62 @@ agents, coordinated by the WidgetSystem session (the PM).
   - Removing the widget under him works fine: he falls and lands.
 - **Acceptance:** while a widget he stands on is dragged, he rides along smoothly, or hops off from his own spot.
   He never teleports sideways or hangs below the widget's top.
-- **Dev notes (not started):**
-  - Planned fix:
-    - poll `ctx.desktop.widgets()` every chill frame (or on the host's `move` events, if they fire during a
-      drag) instead of every 1 s;
-    - have him and the apps follow their platform's `dx` and `dy` while it keeps its key, rather than dropping
-      when `|dy| > 30`.
-  - **Next step:** implement, then repeat QA's smooth and one-step `moveTo` repros. Perf A/B of the per-frame
-    poll against the day baseline (web 8.0–9.2 %, 8–9 repaints/s).
+- **Dev notes (in progress, 2026-11-29; paused on usage limits; uncommitted):**
+  - Fix:
+    - `game.js`:
+      - `frame()` calls `refreshWidgets()` once per frame. `ctx.desktop.widgets()` is the host's snapshot of the
+        frames' stored rects, and those update live during a drag. The earlier call in `step()` ran on every substep;
+        it's removed.
+      - `refreshWidgets()` sets `widgetMoveT` when any rect's x/y/w changes. `paint()` then repaints at 30 fps for
+        300 ms, so a rider keeps up (the signature check still skips frames where nothing moved).
+      - `canDoze()` returns false for 1 s after a widget moves, so he doesn't doze mid-ride.
+      - The 250 ms dormant poll now calls `widgetPlatformsMoved()`, which checks every widget platform, so apps
+        standing on a dragged widget wake the loop too.
+    - `stickman.js updateGround`: the ridden platform no longer drops at `|dy| > 30` (previous dev). A walk goal on
+      that platform shifts with it.
+    - `app.js` ground: the anchor is now key-tagged (`rideKey`/`rideX1`, cleared on jump and tumble). The old
+      `lastX1` went stale after a jump to another platform, and the app was shifted by the x1 difference (also a
+      HEAD bug). A ridden platform snaps y without the `> 3 px` gap check, which had made apps fall off a widget
+      moving down. Goals shift with the platform too.
+  - Verified in an isolated instance (Mochi's widget, Orange plus 3 apps on it, `inst.moveTo` from a page timer,
+    samples every 16 ms):
+    - Smooth drag, 40 × (+12, −5) at 33 ms: never airborne, same platform. Worst lag is one move step (12 px / 5 px)
+      between frames, and every offset is exact at the end. Also 40 × (−12, +5): 0 airborne samples (it was 52 for
+      the apps before the y-snap fix).
+    - One-step moves, (+340, 0), (0, −250), (−200, +250) and (+340, −100): he and the apps keep their exact offsets
+      and never go airborne.
+    - Dozing (forced sleep, dormant): the loop wakes at 220–270 ms. The ride then lags at most 17 px (one frame).
+      He keeps sleeping and re-dozes about 1.2 s after the drag ends. Before the `canDoze` fix he re-dozed after
+      43 ms and rode in 4 Hz jerks.
+    - Moving the widget into the top strip (y = 50, no platform there): he and the apps fall straight down from
+      their own spots.
+  - Perf A/B (WidgetSystem `tools/perf/perf_run.py`, scenario `ds-awake`, 12 ABBA cycles, port 47841, background
+    0.75 cores, not busy). Results are A (shown):
+
+    | run | web % | host python % | compositor Δ | iGPU Δ | host paints/s | DS paints/s |
+    |---|---|---|---|---|---|---|
+    | HEAD | 10.3 ±2.5 | 8.1 ±0.8 | 10.1 ±1.9 | 7.5 | 9.9 ±1.5 | 7.9 |
+    | new #1 | 9.9 ±2.2 | 7.1 ±1.0 | 8.0 ±3.7 | 7.4 | 8.2 ±1.6 | 6.4 |
+    | new #2 | 8.9 ±1.7 | 7.4 ±0.8 | 9.2 ±1.8 | 7.0 | 8.7 ±1.4 | 7.2 |
+
+    No cost is visible. The differences are within noise, which comes from his activity mix (skate, juggle). The
+    4th run (HEAD #2) was stopped when work paused.
+  - **Next steps:**
+    - optional: an in-page microbench of `refreshWidgets()` (µs per call × 30/s), as a load-independent number;
+    - optional: HEAD #2 to complete the ABBA;
+    - set In Review.
+  - Hunks (DS-19):
+    - `game.js`: the 250 ms `ctx.every`, `canDoze` line, `refreshWidgets` body, `widgetPlatformsMoved()`, the
+      `frame()` call, the `paint()` riding fps;
+    - `stickman.js updateGround` (the top `if (pl)` block);
+    - `app.js`: `rideKey` in `tumble()`, `jump()` and the ground block.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (edge cases)
   - 2026-11-26 · developer · Open · plan written; not started
+  - 2026-11-29 · Dev · In Progress · ride fix done and repros pass; perf A/B 3 of 4 runs; paused (usage limits)
 
 ## DS-20 · In front of a full-screen widget he can ride something invisible and sleep floating off-screen
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
 - **Observation:**
   - A tear into a full-screen Clock put him in the front layer.
   - He then did `ride` (an app, which lives behind the sheet) and fell asleep at x = 19, 58 px above the floor,
@@ -2183,18 +2225,35 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 20 s later he was back in the back layer.
 - **Acceptance:** in the front layer he only rides or rests on things drawn in front (the floor and hole ledges),
   and he never sleeps partly off-screen.
-- **Dev notes (not started):**
-  - Planned fix:
-    - in the front layer, `choose()` disables activities that use things behind the sheet: ride, chat, tip, sit,
-      fish, parkour, portal and skate on widgets;
-    - `actSleep` first walks him at least ~40 px inside the screen edges and only sleeps on a valid platform.
-  - **Next step:** implement, then repeat QA's forced tear plus front-layer chill.
+- **Dev notes (in progress, 2026-11-29; code written, NOT tested yet):**
+  - Done:
+    - `game.js rebuildPlatforms`: in chill-front his platforms (`this.platforms`, `platMap`) are only the floor
+      and ledges.
+      - Apps and objects keep the world behind (`worldRef`, `appPlatforms`, new `worldMap` /
+        `worldPlatformByKey()`, used in `app.js`). Before, apps on widgets fell while he was in front.
+      - A fight in front of the sheet (`fightFront`) keeps the old rules: no widgets for anyone.
+      - His ragdoll uses `g.stickWorld`.
+    - `brain.js choose()`: `bk = 0` in front turns off eat, ball, chat, doodle, summon, files, prank, skate, juggle,
+      portal, plane and ride. Sit, fish and parkour were already 0 there, because there are no widget platforms in
+      front.
+    - `brain.js actSleep()` became a guard: he sleeps only on a floor, widget or ledge and ≥ 50 px from the screen
+      edges. Otherwise a `bedtime` act walks him there first, then calls `sleepNow()` (the old body).
+  - **Next steps:** run a scratch-copy instance with an expanded Clock, a forced `g.brain.actTearIn()`, then a
+    front-layer chill in fast forward. A script that tallies acts, platform kinds and sleep x was ready but is gone
+    with the scratch dir. Rebuild it: `window.__ds20` counters sampled every 0.5 s around `g.fastForward(0.5)`,
+    `g.canDoze = () => false`, `brain.actReturnBack = actIdle`. Check: 0 non-floor/ledge platforms in front, no
+    ride/chat acts, every sleep x within [48, w − 48]. Also repeat QA's forced tear.
+  - Hunks (DS-20): `rebuildPlatforms` (front/ledges/worldRef/stickWorld/worldMap), `worldPlatformByKey`,
+    `appPlatforms` in `widgetPlatformsMoved`, `stickman.js` ragdoll line, `app.js` 2× `worldPlatformByKey`,
+    `brain.js` `bk` weights and `actSleep`/`sleepNow`. The `roomy()`/`freeSpot` lines inside `actSleep` belong to
+    DS-21.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (tears)
   - 2026-11-26 · developer · Open · plan written; not started
+  - 2026-11-29 · Dev · In Progress · code written, untested; paused (usage limits)
 
 ## DS-21 · Apps clip at the screen edges and pile onto Mochi
-- **Type:** UX · **Severity:** Low · **Status:** Open · **Reporter:** QA
+- **Type:** UX · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
 - **Observation** (28 min of chill):
   - Apps often stop with their centre 13–22 px from the edge, half off-screen. In 2-second samples:
     Brushy 69×, Dev 21×, Calc 10×.
@@ -2204,16 +2263,39 @@ agents, coordinated by the WidgetSystem session (the PM).
 - **Acceptance:**
   - Strolls stay at least half a body width from the screen edges.
   - Creatures on a widget top spread out and keep clear of Mochi's spot.
-- **Dev notes (not started):**
-  - Planned fix:
-    - app stroll targets (and the stickman's) are clamped to ≥ 30 px from the screen edges;
-    - file copies are clamped to ≥ 60 px from the edges, so their labels fit;
-    - a spot chooser on widget tops avoids other apps (±48 px) and Mochi's actor rect
-      (`ctx.desktop.actors()`), and prefers another platform when crowded.
-  - **Next step:** implement, then measure edge samples and crowding over a 20–28 min chill simulation.
+- **Dev notes (in progress, 2026-11-29; code written, NOT tested or measured yet):**
+  - Done:
+    - `util.js`: `EDGE = 30`, `FILE_EDGE = 60`.
+    - `game.js`:
+      - `otherActors()` (`ctx.desktop.actors()` minus his own, cached 1 s);
+      - `takenOn(pl, who, gap)` (apps, him, and another widget's actor just above the platform);
+      - `spotFree()`;
+      - `freeSpot(pl, who, want, gap)` (on screen ≥ `EDGE`, 8 px steps, nearest to `want`, null when crowded);
+      - `spawnFileCopy` clamps x to `FILE_EDGE`.
+    - `objects.js FileCopy.update`: when a copy settles upright, it hops in to ≥ `FILE_EDGE` within its platform.
+    - `app.js chillThink`:
+      - strolls go to `freeSpot`. On a crowded platform, or 25 % of the time, the app tries up to 3 other
+        `appPlatforms` (no ledges and no app tops; the old code picked from `g.platforms`, which included app tops);
+      - a check every 3 s moves along an app that's within `EDGE` of a screen edge or on top of someone on a
+        widget.
+    - `stickman.js walkTo`: margin `EDGE` in chill (10 in fights).
+    - `brain.js`: `randomSpot` (widget → `freeSpot`, else the floor), `actSit` (an edge free of apps and Mochi),
+      `actSleep` (`roomy()`: not on Mochi or an app on a widget).
+  - **Next steps:**
+    - Check what Mochi's `actors()` rect looks like relative to its widget top, and tune the
+      `pl.y − 140 … pl.y + 30` band in `takenOn`.
+    - Run the 20–28 min chill simulation on HEAD and on the new tree:
+      - roster paint, code, calculator, settings; hour pinned to 14; `canDoze` off; `fastForward(2)` per sample;
+      - count app centres < 22 / < 30 px from an edge, him < 30 px, file copies < 48 px, pairs on a widget top
+        < 30 px apart, and creatures inside Mochi's rect.
+    - Paints: one-off move-alongs only. Confirm with `ds-awake` if needed.
+  - Hunks (DS-21): `util.js`; `game.js` import line, the spots section after `platformUnderPoint`, the
+    `spawnFileCopy` clamp; `objects.js` import and settle clamp; `app.js` import and `chillThink`; `stickman.js`
+    import and `walkTo`; `brain.js` `randomSpot`, `actSit`, and `roomy`/`freeSpot` in `actSleep`.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
   - 2026-11-26 · developer · Open · plan written; not started
+  - 2026-11-29 · Dev · In Progress · code written, untested; paused (usage limits)
 
 ## DS-22 · Idea: let tears linger, so the hole is part of the show
 - **Type:** Feature · **Severity:** Low · **Status:** Open · **Reporter:** QA
