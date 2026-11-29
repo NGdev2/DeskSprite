@@ -2294,6 +2294,26 @@ agents, coordinated by the WidgetSystem session (the PM).
 - **History:**
   - 2026-11-28 · PM · Open · user request: break and eye-strain reminders, Orange climbs onto the focused app
 
+## DS-25 · User test: is the calmer chill talk (DS-18) better?
+- **Type:** User test · **Severity:** — · **Status:** Open · **Owner:** the user · **Reporter:** user (via PM)
+- **Why:** DS-18 cut chill talk from 12–13 lines a minute to about 4, with no line repeated within 5 minutes
+  (commit 9d33879). QA measured it; whether it *feels* better can only be judged in daily use.
+- **How to test:** use the desktop as usual with Orange and a few app characters in chill mode, for a day or two:
+  daytime, an evening, and once after 23:00 (night naps, DS-17).
+- **Look for:**
+  - **Amount:** does it feel alive enough, or too quiet now? Too chatty still?
+  - **Variety:** do you still notice repeated lines? Which ones?
+  - **Answers:** pet him, poke him, click an app, click him while he sleeps: every one should answer at once.
+  - **Conversations:** when two characters talk, does the reply fit and arrive (no opener left hanging)?
+  - **Lines you love or hate:** note them, so pools can grow or lose them.
+- **Report back** in plain words, for example "too quiet in the evening" or "Dev still says the tabs line a lot".
+- **Possible follow-ups, depending on the answer:**
+  - a **Talk** setting (quiet / normal / chatty): today it's on/off, and the budget is a fixed ~3 lines/min;
+  - bigger line pools for the characters that wear out first;
+  - context lines (time of day, what's on the desktop) instead of more generic ones.
+- **History:**
+  - 2026-11-29 · PM · Open · added at the user's request after DS-18 was committed
+
 ## QA resume notes (2026-11-26)
 - **Exploratory session, done:**
   - 28 min of chill with perf (DS-17, DS-18, DS-21);
