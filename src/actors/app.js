@@ -76,6 +76,7 @@ export class AppActor {
     this.body.vx += vx; this.body.vy += vy; this.body.w += w;
     this.body.sleep = 0;
     this.mode = 'tumble';
+    this.rideKey = null;
     this.tumbleT = 0;
     this.goal = null;
   }
@@ -177,12 +178,19 @@ export class AppActor {
     }
 
     // ground
+    // ride the platform it stands on (a dragged widget carries it), else find what's under it
+    // (the anchor carries its key: after a jump or a tumble onto another platform there's nothing to follow yet)
     let pl = this.platKey ? g.platformByKey(this.platKey) : null;
-    if (pl && (this.x < pl.x1 - 4 || this.x > pl.x2 + 4 || Math.abs(pl.y - this.y) > 30)) pl = null;
-    if (!pl) pl = platformUnder(g.appPlatforms || g.platforms, this.x, this.y, 3);
-    if (!pl || pl.y - this.y > 3) { this.mode = 'air'; this.vy = 0; return; }
-    if (this.lastX1 !== undefined && pl.key === this.platKey) this.x += pl.x1 - this.lastX1;
-    this.y = pl.y; this.platKey = pl.key; this.lastX1 = pl.x1;
+    if (pl && this.rideKey === pl.key) {
+      this.x += pl.x1 - this.rideX1;
+      if (this.goal?.key === pl.key) this.goal.x += pl.x1 - this.rideX1;
+    }
+    if (pl && (this.x < pl.x1 - 4 || this.x > pl.x2 + 4)) pl = null;
+    if (!pl) {
+      pl = platformUnder(g.appPlatforms || g.platforms, this.x, this.y, 3);
+      if (!pl || pl.y - this.y > 3) { this.mode = 'air'; this.vy = 0; this.rideKey = null; return; }
+    }
+    this.y = pl.y; this.platKey = pl.key; this.rideKey = pl.key; this.rideX1 = pl.x1;
 
     if (this.down > 0 || this.st.stun > 0) return;
     if (this.job && g.mode !== 'fight') this.cleanThink(dt, pl);
@@ -219,6 +227,7 @@ export class AppActor {
     this.vx = clamp((tx - this.x) / Math.max(0.2, t), -600, 600);
     this.vy = vy0;
     this.mode = 'air';
+    this.rideKey = null;
     this.goal = null;
   }
 

@@ -244,12 +244,15 @@ export class Stickman {
 
   updateGround(dt, frozen, actionPose) {
     const g = this.g;
-    // follow the platform we're standing on (widgets can move)
+    // ride the platform we're standing on: a widget being dragged carries him along, up and down too
     let pl = this.platKey ? g.platformByKey(this.platKey) : null;
     if (pl) {
-      if (pl.x1 !== undefined && this.platX1 !== undefined) this.x += pl.x1 - this.platX1;
+      if (pl.x1 !== undefined && this.platX1 !== undefined) {
+        const dx = pl.x1 - this.platX1;
+        this.x += dx;
+        if (this.goal?.key === pl.key) this.goal.x += dx;   // a walk across the platform moves with it
+      }
       if (this.x < pl.x1 - 4 || this.x > pl.x2 + 4) pl = null;
-      else if (Math.abs(pl.y - this.y) > 30) pl = null;
       else this.y = pl.y;
     }
     if (!pl) {

@@ -129,6 +129,9 @@ export class Game {
     ctx.on('key', (k) => this.arena?.key(k));
     ctx.on('message', ({ data }) => this.onMessage(data));
     ctx.every(1000, () => { this.refreshWidgets(); if (this.dormant) this.dormantTick(1); });
+    // dozing while a widget is dragged (a drag sends no layout event until it ends): wake within 250 ms, so he
+    // and any app standing on it ride along. Reads stored rects only; no paints.
+    ctx.every(250, () => { if (this.dormant && this.widgetPlatformsMoved()) this.wake(); });
     ctx.every(10000, () => this.save());
     this.startLoop();
 
@@ -165,6 +168,7 @@ export class Game {
   canDoze() {
     const s = this.stick;
     if (this.mode !== 'chill' || this.hit.drag || this.challenge) return false;
+    if (performance.now() - (this.widgetMoveT || 0) < 1000) return false;   // a widget is being dragged: ride it out
     if (s.action?.name !== 'sleep' || this.brain.act?.name !== 'sleep' || this.brain.act.t < 3 || !s.onGround || s.hover > 1) return false;
     const fx = this.fx;
     if (fx.parts.length || fx.bolts.length || fx.beams.length || fx.rings.length || fx.texts.length || fx.shakeAmp || fx.flashA || fx.glitchT) return false;
@@ -240,8 +244,17 @@ export class Game {
     }
   }
 
+  // Polled every chill frame (DS-19): ctx.desktop.widgets() is a snapshot of the frames' stored rects, live while
+  // the user drags one. widgetMoveT notes the last change, so paint() keeps up with a ride.
   refreshWidgets() {
-    try { this.widgetRects = this.ctx.desktop.widgets().filter((w) => !w.expanded); } catch { this.widgetRects = []; }
+    let rects;
+    try { rects = this.ctx.desktop.widgets().filter((w) => !w.expanded); } catch { rects = []; }
+    const old = this.widgetRects;
+    if (old && (old.length !== rects.length || rects.some((w, i) => {
+      const o = old[i].rect, r = w.rect;
+      return old[i].id !== w.id || o.x !== r.x || o.y !== r.y || o.w !== r.w;   // height never moves a platform
+    }))) this.widgetMoveT = performance.now();
+    this.widgetRects = rects;
     const s = this.ctx.desktop.size();
     if (s.w !== this.size.w || s.h !== this.size.h) { this.resize(); this.fitCanvas(); }
   }
@@ -286,7 +299,19 @@ export class Game {
     for (const p of P) this.platMap.set(p.key, p);
   }
 
-  platformByKey(k) { return this.platMap.get(k) || null; }
+  platformByKey(k) { return this.platMap.get(k) || null; }   // his platforms
+
+  // Has a widget someone may stand on moved or gone since the platforms were last built?
+  widgetPlatformsMoved() {
+    let ws;
+    try { ws = this.ctx.desktop.widgets(); } catch { return false; }
+    for (const p of this.appPlatforms || this.platforms) {
+      if (p.kind !== 'widget') continue;
+      const w = ws.find((x) => 'w:' + x.id === p.key);
+      if (!w || w.expanded || w.rect.y !== p.y || w.rect.x + 4 !== p.x1 || w.rect.x + w.rect.w - 4 !== p.x2) return true;
+    }
+    return false;
+  }
   ledgePlatforms() { return this.platforms.filter((p) => p.kind === 'ledge'); }
 
   // ---------------------------------------------------------------- layers & tears
@@ -1063,6 +1088,7 @@ export class Game {
   // ---------------------------------------------------------------- loop
   frame(rawDt) {
     if (this.hidden || this.paused || this.dormant) return;
+    this.refreshWidgets();   // once per frame: platforms follow a dragged widget (DS-19)
     const dt = Math.min(rawDt, 1 / 20);
     // physics runs in 1/60 s substeps, so the 30 Hz chill loop throws and ragdolls exactly like 60 Hz
     const n = Math.max(1, Math.round(dt * 60));
@@ -1136,7 +1162,10 @@ export class Game {
     if (!calm) this.hit.sync();
     // nobody at the computer for 30 s: half the repaint rate (the next pointer move restores it)
     const away = performance.now() - (this.lastMove || 0) > 30000;
-    const fps = !calm ? 60 : this.stick.action?.name === 'sleep' ? 10 : (this.calmFps || CALM_FPS) / (away ? 2 : 1);
+    // a widget is being dragged: full chill rate, so whoever rides it keeps up (the signature still skips
+    // frames where nobody on screen moved)
+    const riding = performance.now() - (this.widgetMoveT || 0) < 300;
+    const fps = !calm ? 60 : riding ? 30 : this.stick.action?.name === 'sleep' ? 10 : (this.calmFps || CALM_FPS) / (away ? 2 : 1);
     if (this.renderAcc >= 1 / fps - 0.002 && !this.ff) {
       this.renderAcc = 0;
       // every repaint makes the host recomposite the whole transparent screen, so skip
