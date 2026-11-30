@@ -37,7 +37,7 @@ const tricks = {
     s.play('handstand', dur, { lock: false, hold: true });
     if (pl) s.walkTo(clamp(s.x + s.dir * rand(60, 140), pl.x1 + 10, pl.x2 - 10));
     if (chance(0.5)) this.say(pick(['Look, no feet!', 'The world looks better upside down.', 'Blood… rushing… to head…']));
-    this.start('handstand', (dt, a) => a.t > dur, { max: 9, end: () => { s.stop(); s.cancelAction(); } });
+    this.start('handstand', (dt, a) => a.t > dur, { max: 9, end: () => { s.stop(); if (s.action?.name === 'handstand') s.cancelAction(); } });
   },
 
   actSneeze() {
@@ -300,7 +300,7 @@ const tricks = {
     this.start('moonwalk', (dt, a) => {
       if (chance(dt * 2)) g.fx.notes(s.head.x, s.head.y - 10);
       return (!s.goal && a.t > 0.5) || a.t > 9;
-    }, { max: 10, end: () => { s.moonwalk = false; s.stop(); if (chance(0.5)) s.play('cheer', 0.8); } });
+    }, { max: 10, end: (why) => { s.moonwalk = false; s.stop(); if (!why && chance(0.5)) s.play('cheer', 0.8); } });
   },
 
   actPlane() {

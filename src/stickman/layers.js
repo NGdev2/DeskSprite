@@ -55,9 +55,9 @@ const layers = {
         Object.assign(s, { x: clamp(cx, p.x1 + 4, p.x2 - 4), y: p.y, platKey: p.key, plat: p, platX1: p.x1, mode: 'ground' });
         this.say(pick(['Knock knock.', 'Coming through!', 'Ta-da. New door.', 'Peekaboo.']));
       }
-      if (a.climbed && a.t > 4) { T.update(id, { busy: false }); return true; }
+      if (a.climbed && a.t > 4) return true;
       return false;
-    }, { max: 9 });
+    }, { max: 9, end: () => { if (k === stages.length) T.update(id, { busy: false }); } });   // even when interrupted (DS-27)
   },
 
   // Window seat: sit on the bottom edge of a hole, legs dangling over the panel.
@@ -72,7 +72,7 @@ const layers = {
     const dur = rand(6, 10);
     s.play('sit', dur, { hold: true });
     if (chance(0.6)) this.say(pick(['Nice view from here.', 'Window seat!', 'So this is what you do all day.', 'Don\'t mind me.']));
-    this.start('windowSeat', (dt, a) => a.t > dur, { max: 12 });
+    this.start('windowSeat', (dt, a) => a.t > dur, { max: 12, end: () => { if (s.action?.name === 'sit') s.cancelAction(); } });   // a held pose (DS-27)
   },
 
   // Go back behind the sheet: through a hole if there is one, otherwise with a quick poof.

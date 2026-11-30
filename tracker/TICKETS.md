@@ -2643,6 +2643,125 @@ DS-20 fix ready
 - **Open questions:** how often is fun vs annoying; how to make it opt-in or easy to tone down; what other
   harmless "terms" fit; the above-apps window (WS-29) first.
 
+## DS-27 · He often walks and runs backwards (moonwalk stuck on)
+- **Type:** Bug · **Severity:** Medium (visible, frequent) · **Status:** Accepted · **Reporter:** user (2026-11-30)
+- **Observation (user):** "often now Orange runs in the reversed direction" — facing away from where he goes,
+  legs cycling backwards — outside the moonwalk trick.
+- **Likely cause (PM, code reading):** `actMoonwalk()` (`tricks.js`) sets `s.moonwalk = true` and clears it only in
+  its action's `end`. `Brain.start()` (`brain.js`) replaces `this.act` without calling the previous act's `end`, so
+  when a moonwalk is interrupted (petting, a fight, a tear-in, user return, any act started over it) `moonwalk`
+  stays true and every later same-platform walk/run is drawn backwards (`stickman.js` walking block flips `dir`,
+  and the walk pose uses `1 - phase`). Other acts' `end` cleanups (e.g. `sitting`) are skipped the same way.
+- **Acceptance:** after any interruption of any act, its cleanup runs exactly once (or the state can't leak);
+  moonwalk only during the moonwalk act; repro + regression of interrupt paths (pet, fight start, tear-in,
+  forced act, sheet open, sleep) with no double `end` calls; no paint/CPU change.
+- **Dev notes (2026-11-30): cause confirmed (wider than thought); fixed; tested; In Review.**
+  - **Cause:** confirmed. Nothing ran an act's `end` when the act was cancelled: `Brain.start()` overwrote `this.act`,
+    and six places set `brain.act = null` directly: `chill()` when he is disabled (ragdoll, stun: any knock),
+    `onThrown`, `hitboxes.js` drag start and click-to-wake, `game.startFight`, `game.callHome`. The likely
+    real-life paths are a fight started, or a drag or throw, during a moonwalk: `moonwalk` then stays true until
+    reload and every later same-platform walk/run is backwards. Petting does not interrupt an act (the moonwalk
+    just goes on).
+  - **Fix:**
+    - `brain.js`: new `Brain.endAct(reason)` detaches the act and then runs its `end` once (`a.ended` guard).
+      Because the act is detached first, an `end` that starts a new act keeps it and can't recurse. `start()`
+      calls `endAct('replaced')` first. `chill()` keeps a reference to the act it updates; if `update` chained
+      into a new act, the new act isn't ended by the old act's `done`. Every `brain.act = null` above is now
+      `endAct('interrupt')` (`'woken'` for click-to-wake). The fight moves still hand their act to `runAct()`
+      (they have no `end`).
+    - Belt and braces in `Brain.update`: `moonwalk` is reset unless the act is `moonwalk`, and `speedMul` unless it
+      is `skate`.
+    - Leaks of the same kind, now fixed: meditate `aura` stayed lit, portal `alpha` stayed 0 (invisible),
+      skate `speedMul`/hover, the sit/fish `sitting` flag. In `layers.js`, `windowSeat` had no `end`, so its
+      held `sit` pose stayed after the act and blocked walking; it now gets cancelled. `tearIn` cleared the
+      ticket's `busy` only on success, so an interrupted climb left a hole fsck would never repair; that is now in
+      its `end`.
+    - So that an `end` can't break the next act: `exercise` and `handstand` cancel only their own pose. Moonwalk's
+      cheer and sleep's wake line only play when the act ends on its own (on a click, the "Huh?!" line is the only
+      one; the stretch still plays).
+    - Files: `brain.js` (`start`, `endAct`, `chill`, `update`, `sleepNow`, `actExercise`, `onThrown`), `tricks.js`
+      (`actHandstand`, `actMoonwalk`), `layers.js` (`actTearIn`, `actSitInHole`), `game.js` (`callHome`,
+      `startFight`, trick message), `ui/hitboxes.js` (drag, click).
+  - **Repro before → after.** Live, on an isolated instance, against a HEAD copy and then the fixed tree:
+    force `actMoonwalk`, run 0.3 s, interrupt, then do a 200 px walk.
+
+    | interrupt | HEAD: `end` calls / moonwalk after / walk backwards | fixed |
+    |---|---|---|
+    | natural end | 1 / no / no | 1 / no / no |
+    | fight start (+ truce) | **0 / yes / yes** | 1 / no / no |
+    | grab (drag start) | **0 / yes / yes** | 1 / no / no |
+    | thrown | **0 / yes / yes** | 1 / no / no |
+    | trick message | 1 / no / no | 1 / no / no |
+    | pet | act goes on (not an interrupt) | same |
+
+    - The same results show at node level (real `Brain` and `Stickman`, a stub game), including knock (the
+      disabled branch), `callHome` and `start()` over a running act.
+    - A random soak, 1 h of chill in node with about 180 random interrupts (knock, throw, drag, wake, forced
+      tricks): HEAD had **139** acts never cleaned up and 6 362 frames with `moonwalk` on outside a moonwalk
+      (an aura was left on at the end). Fixed: 0 acts not cleaned, 0 double ends, 0 leak frames.
+  - **Regressions checked (live):**
+    - Clicking him while asleep: one `end`, `napAt` set, the stretch plays, the act is cleared.
+    - A knock during meditate: the aura is cleared.
+    - A fight start and truce mid-act, then back to chill normally.
+    - No errors in the log.
+  - **Perf** (chill, 2 × 30 s each; paints from `WIDGETSYSTEM_PERF_FRAMES`, web-process CPU): HEAD 6.0 / 6.4
+    paints/s at 7.3 / 7.0 %; fixed 6.8 / 6.6 paints/s at 8.2 / 7.1 %. Both within activity noise. The only
+    per-frame code added is two comparisons.
+  - Not tested live: an interrupted tear climb (by reading the code: `end` clears `busy` when all 4 stages were
+    cut). The Lab's forced acts call `act.end()` directly and then null the act; that still works with this fix.
+- **Review + QA (2026-11-30, QA): Accepted.** Snapshot: DeskSprite and WidgetSystem copies; isolated instances only.
+  - **Code review:** the end-once logic holds.
+    - `endAct` detaches the act before running its `end` and `a.ended` guards a second run. `start()` over a running
+      act ends it. `chill()` keeps its own reference to the act, so an act that chains into another one
+      (`bedtime` → `sleepNow`) neither double-ends nor gets the new act ended by the old one's `done`.
+    - The one chaining site (`bedtime` → `sleepNow`) and the six old `act = null` sites are all covered; no `end`
+      starts an act today. In `hitboxes.js` the grab runs before `endAct`, so a sleeper dragged awake gets no stretch.
+    - Acts that end naturally are unchanged (same `end`, same order, `why` undefined). Per-frame cost: two
+      comparisons, plus an `endAct` no-op while disabled.
+  - **QA matrix** (snapshot instance, real code paths: `startFight` + truce, `hit.down/move/up` for grab and throw,
+    `hit.click`, `callHome`, the `trick` message, `knock`, natural end; fast-forward; each followed by a 200 px walk):
+    12 acts (moonwalk, skate, portal, meditate, sit, fish, handstand, pushup, dance, juggle, plane, ride, sleep) x 7-8
+    interrupts: every interrupt applied ran the `end` exactly once, 0 backwards walks, no leaked `moonwalk`,
+    `speedMul`, `aura`, `alpha`, `sitting`, `plane` or held pose. Click on a sleeper: one `end`, `napAt` set, stretch plays.
+    Dormant sleeper: click-to-wake and `callHome` both wake it, one `end`.
+  - **Soak:** 2 400 s of chill in fast forward with 405 random interrupts (about 50 each of fight, grab, throw, click,
+    call home, trick message, knock), 662 acts started: 0 double ends, 0 acts left un-ended, 0 leak frames (checked
+    before the backstop runs), 0 script errors; the log has no errors from the game.
+  - **Tear-in interrupted mid-climb** (clock expanded, fsck with repair delay 0, grabbed at all 4 stages cut and not yet
+    through): the hole's `busy` flag is cleared at the interrupt and fsck repaired it **5.0 s** later. HEAD, same
+    test: `busy` stays true and the repair took **19.9 s** (fsck waits out its 15 s "occupied" loop first). So the hole
+    was not left forever on HEAD, only repaired late. Sheet open about 20 s each, collapsed right after.
+  - **Perf** (ABBA x 2, 8 x 60 s chill after 20 s warm-up, fresh state each, load average 0.6-1.5): paints/s HEAD
+    7.5 / 9.3 / 8.4 / 7.6 (mean 8.2), fixed 8.6 / 6.8 / 7.5 / 5.0 (mean 7.0); web CPU HEAD 8.2-9.5 % (8.6), fixed
+    5.4-9.6 % (7.9); host CPU HEAD 6.1-6.9 % (6.5), fixed 4.1-6.8 % (5.8). Spread inside one side (HEAD 7.5-9.3) is as big
+    as the gap, and the fixed run with the fewest acts started (3) is the 5.0. The dev's 6.0/6.4 vs 6.8/6.6 was noise
+    in the other direction; no cost. Load-independent: a seeded 1 h chill in node makes the same 307 act decisions on
+    both trees; `brain.update` + `stickman.update` 2.08 µs/frame HEAD vs 2.14 fixed (6 runs each, ABBA; ranges overlap):
+    about 0.002 % of a core at 30 fps.
+  - **Findings (all Low, none blocks; the user's symptom is gone):**
+    - `game.js:callHome` ends the act but does not `cancelAction()` as `startFight` and the trick message do. During the
+      0.8 s sketch phase of skate or plane, the `draw` action's `onDone` still fires (`tricks.js:sketchProp`), so he gets
+      a held `skate` pose (99 s, no board) and the walk goal. Repro: force `actSkate`, 0.2 s later `callHome()`: act null,
+      action `skate` for the next 30 s+. Same on HEAD; fix: `cancelAction()` in `callHome`.
+    - `tricks.js:actSneeze` `end` still speaks on an interrupt (about half of them), unlike moonwalk and sleep.
+    - Interrupted acts now also pay their `end` rewards (meditate +6, skate +12, juggle +8, exercise +6 fun): grabbing
+      him mid-skate is +12 fun. HEAD paid nothing. Cosmetic.
+    - Theory only: an `end` that called `start()` would be overwritten by the outer `start()` (`endAct` runs inside
+      `start`, then `this.act = ...`); no `end` does that. Forcing `actMoonwalk` over a running moonwalk (Lab only)
+      sets `moonwalk` before `start()`, and the replaced act's `end` clears it, so the second one isn't a moonwalk.
+
+## DS-28 · Follow-ups from the DS-27 review
+- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** Reviewer (DS-27, 2026-11-30)
+- **Items:**
+  1. `game.js callHome()` ends the act but doesn't call `cancelAction()` (unlike `startFight` and the trick message):
+     during the 0.8 s sketch of skate/plane, `tricks.js sketchProp`'s `onDone` still fires. Repro: force `actSkate`,
+     `callHome()` 0.2 s later → act null, a held `skate` pose with no board for 30 s+, a stray walk goal. Also on HEAD
+     before DS-27. Fix: `cancelAction()` in `callHome`.
+  2. `tricks.js actSneeze` `end` still speaks when interrupted (unlike moonwalk and sleep).
+  3. Interrupted acts now pay their `end` rewards (meditate +6, skate +12, juggle +8, exercise +6 fun); pay them only on
+     a natural end?
+  4. Theory: an `end` that calls `start()` would be overwritten by the outer `start()` (no such act today).
+
 ## QA resume notes (2026-11-26)
 - **Exploratory session, done:**
   - 28 min of chill with perf (DS-17, DS-18, DS-21);

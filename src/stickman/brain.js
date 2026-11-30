@@ -89,6 +89,9 @@ export class Brain {
     else this.chill(dt);
     if (this.levT > 0 && this.g.mode !== 'fight') this.levT = 0;   // a fight-only move: come down when it ends
     const floating = this.act?.name === 'meditate' || this.act?.name === 'skate' || this.levT > 0;
+    // a trick's body state never outlives its act (DS-27): belt and braces for endAct()
+    if (s.moonwalk && this.act?.name !== 'moonwalk') s.moonwalk = false;
+    if (s.speedMul !== 1 && this.act?.name !== 'skate') s.speedMul = 1;
     if (!floating && s.hover) s.hover = s.hover < 0.5 ? 0 : s.hover * Math.exp(-dt * 6);
     // where to look
     const p = this.g.pointer;
@@ -121,11 +124,13 @@ export class Brain {
       return;
     }
 
-    if (s.disabled) { this.act = null; return; }
-    if (this.act) {
-      this.act.t += dt;
-      const done = this.act.update(dt, this.act);
-      if (done || this.act.t > (this.act.max || 30)) { this.act.end?.(); this.act = null; this.think = rand(0.4, 1.5); }
+    if (s.disabled) { this.endAct('interrupt'); return; }
+    const a = this.act;
+    if (a) {
+      a.t += dt;
+      const done = a.update(dt, a);
+      if (this.act !== a) return;   // it chained into a new act: start() already ended this one
+      if (done || a.t > (a.max || 30)) { this.endAct(); this.think = rand(0.4, 1.5); }
       return;
     }
     this.think -= dt;
@@ -185,9 +190,24 @@ export class Brain {
     if (o) o.f();
   }
 
+  // Every act's cleanup (its `end`) runs exactly once, whether it finishes, is replaced by a new act or is
+  // cancelled (DS-27). start() ends the running act and endAct() cancels it; only the fight moves hand their act
+  // (which has no end) straight to runAct().
   start(name, update, opts = {}) {
+    this.endAct('replaced');
     this.act = { name, t: 0, update, ...opts };
     return this.act;
+  }
+
+  // reason: undefined when the act finished on its own, else 'replaced', 'interrupt', 'woken'…
+  // The act is detached before its end runs, so an end that starts a new act keeps it.
+  endAct(reason) {
+    const a = this.act;
+    if (!a) return;
+    this.act = null;
+    if (a.ended) return;
+    a.ended = true;
+    a.end?.(reason);
   }
 
   actIdle() {
@@ -292,10 +312,10 @@ export class Brain {
     this.start('sleep', (dt, a) => {
       if (!g.dormant && chance(dt * 0.6)) { const h = s.head; g.fx.zzz(h.x + 6, h.y - 8); }
       return a.t > dur || (!night && N.energy > 98 && a.t > 20) || s.action?.name !== 'sleep';
-    }, { max: 200, end: () => {
+    }, { max: 200, end: (why) => {
       this.napAt = g.t + (night ? 240 : 180);
       if (s.action?.name === 'sleep') s.cancelAction();
-      if (!s.disabled) { s.play('stretch', 1.6); this.say(line('wake')); }
+      if (!s.disabled) { s.play('stretch', 1.6); if (!why) this.say(line('wake')); }   // woken or interrupted: they speak
     } });
   }
 
@@ -434,7 +454,7 @@ export class Brain {
       this.start(kind, (dt, a) => {
         if (kind === 'dance' && chance(dt * 2)) this.g.fx.notes(s.head.x, s.head.y - 10);
         return a.t > dur;
-      }, { max: 10, end: () => { s.cancelAction(); N.fun = clamp(N.fun + 6, 0, 100); N.energy -= 3; } });
+      }, { max: 10, end: () => { if (s.action?.name === kind) s.cancelAction(); N.fun = clamp(N.fun + 6, 0, 100); N.energy -= 3; } });
     }
   }
 
@@ -590,7 +610,7 @@ export class Brain {
   }
   onThrown(speed) {
     const N = this.needs;
-    this.act = null;
+    this.endAct('interrupt');
     if (speed > 900) { N.anger = clamp(N.anger + 12, 0, 100); this.say(line('thrown'), true, true); }
     else N.fun = clamp(N.fun + 3, 0, 100);
   }

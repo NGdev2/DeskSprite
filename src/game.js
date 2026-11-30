@@ -636,7 +636,7 @@ export class Game {
     this.wake();
     const pl = this.platforms.find((p) => p.mine);
     if (!pl) return;
-    this.brain.act = null;
+    this.brain.endAct('interrupt');
     this.stick.walkTo((pl.x1 + pl.x2) / 2, pl, true);
     this.say(this.stick, 'Coming home!');
   }
@@ -669,11 +669,10 @@ export class Game {
     for (const a of this.apps) a.applyTier(tierOf(a.kind, this.level));
     this.stick.maxHp = this.power.hp;
     this.stick.hp = this.stick.maxHp;
+    this.brain.endAct('interrupt');   // its cleanup first (DS-27), then drop any pose it left
     this.stick.stance = 'guard';
     this.stick.sitting = false;
     this.stick.cancelAction();
-    this.brain.act = null;
-    if (this.stick.action?.name === 'sleep') this.stick.cancelAction();
     this.deskHp = 100;
     this.ink = this.maxInk;
     this.fightT = 0;
@@ -1013,7 +1012,7 @@ export class Game {
     else if (data.cmd === 'trick' && this.mode === 'chill' && this.stick.onGround) {
       // e.g. widgetctl send desksprite '{"cmd":"trick","name":"skate"}'
       const fn = this.brain['act' + String(data.name || '').replace(/^./, (c) => c.toUpperCase())];
-      if (typeof fn === 'function') { this.brain.act?.end?.(); this.brain.act = null; this.stick.cancelAction(); fn.call(this.brain); }
+      if (typeof fn === 'function') { this.brain.endAct('replaced'); this.stick.cancelAction(); fn.call(this.brain); }
     }
     else if (data.cmd === 'pause') { this.paused = true; this.gx.clearRect(0, 0, this.canvas.width, this.canvas.height); }
     else if (data.cmd === 'resume') this.paused = false;

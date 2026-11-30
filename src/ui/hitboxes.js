@@ -109,7 +109,7 @@ export class Hitboxes {
     if (!d.started && Math.hypot(d.x - d.x0, d.y - d.y0) > 6) {
       d.started = true;
       const ent = d.entity;
-      if (d.kind === 'stick') { this.g.brain.act = null; ent.grab(d.x0, d.y0); }
+      if (d.kind === 'stick') { ent.grab(d.x0, d.y0); this.g.brain.endAct('interrupt'); }
       else if (d.kind === 'app') ent.grab(d.x0, d.y0);
       else if (d.kind === 'file') { ent.knock(0, 0); ent.body.held = { x: d.x0, y: d.y0, ox: d.x0 - ent.body.x, oy: d.y0 - ent.body.y }; }
     }
@@ -158,7 +158,7 @@ export class Hitboxes {
       this.clicks = this.clicks.filter((t) => now - t < 1400);
       this.clicks.push(now);
       if (this.clicks.length >= 3) { g.brain.onPoke(); this.clicks = []; }
-      else if (entity.action?.name === 'sleep') { entity.cancelAction(); g.brain.act = null; g.say(entity, pick(['Huh?! I\'m up, I\'m up!', '*yawn* What?']), { important: true }); }
+      else if (entity.action?.name === 'sleep') { g.brain.endAct('woken'); if (entity.action?.name === 'sleep') entity.cancelAction(); g.say(entity, pick(['Huh?! I\'m up, I\'m up!', '*yawn* What?']), { important: true }); }
       else g.brain.onPet();
     } else if (kind === 'app') {
       entity.say(appLine(entity.kind, 'idle'), { important: true });   // you clicked it: it answers
