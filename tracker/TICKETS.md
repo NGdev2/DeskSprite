@@ -2148,7 +2148,7 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 2026-11-29 · QA · Accepted · 3.8–4.1 lines/min (HEAD 12–13), 0 repeats in 20/20/28 min, pets/pokes/clicks answer 100%, replies never dangle, fights unchanged, CPU within noise and paints 6.6/s vs 7.2–7.4 (load 1.3–3.1)
 
 ## DS-19 · Dragging a widget he stands on doesn't carry him; he teleports or gets flung
-- **Type:** Bug · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Repro:** put him on Mochi's widget, then move it with `inst.moveTo()`.
 - **Observation:**
   - **Smooth drag** (12 px right and 5 px up every 33 ms, 40 steps):
@@ -2211,13 +2211,49 @@ agents, coordinated by the WidgetSystem session (the PM).
       `frame()` call, the `paint()` riding fps;
     - `stickman.js updateGround` (the top `if (pl)` block);
     - `app.js`: `rideKey` in `tumble()`, `jump()` and the ground block.
+- **Dev notes (2026-11-30): done, In Review.**
+  - **Microbench** (in page, isolated instance, 4 widgets on the desktop, 50 000 calls after 2 000 warm-up calls,
+    3 rounds):
+
+    | call | µs per call | per second | share of a core |
+    |---|---|---|---|
+    | `refreshWidgets()` HEAD body | 0.40–0.44 (1.18 cold) | — | — |
+    | `refreshWidgets()` new | 0.50–0.52 (0.72–1.00 cold) | × 30 (once per chill frame) | ≈ 0.002 % |
+    | `widgetPlatformsMoved()` | 0.58–0.70 | × 4 (250 ms poll, only while dormant) | ≈ 0.0003 % |
+
+    The per-frame poll costs ~0.1 µs more than HEAD's body per call. Paints don't change unless a widget moves.
+  - HEAD #2 of the A/B was not re-run: the three runs above show no cost, and the microbench is load-independent.
+  - **Hunks (DS-19), final:**
+    - `game.js`: the 250 ms `ctx.every` in the constructor; the `widgetMoveT` line in `canDoze()`; the
+      `refreshWidgets()` body and its comment; `widgetPlatformsMoved()`; the `refreshWidgets()` call at the top of
+      `frame()` (HEAD has no per-frame call; the earlier per-substep call was never committed); `riding` and the `fps` line in `paint()`.
+    - `stickman.js updateGround()`: the top `if (pl)` block (`dx`, goal shift, the `|dy| > 30` drop removed).
+    - `app.js`: `this.rideKey = null` in `tumble()` and `jump()`; the ground block (`rideKey`/`rideX1`, goal shift,
+      no `> 3 px` check for the ridden platform).
+    - **Overlap with DS-20:** the ground block and the goal line in `app.js` call `g.worldPlatformByKey`, which
+      DS-20 adds. For a DS-19-only commit use `g.platformByKey` on those two lines; DS-20 then swaps them.
+- **Review + QA (2026-11-30, in progress, paused; snapshot snap15; QA):**
+  - Verified:
+    - Repro on HEAD fails (41 airborne samples, apps and he end on the floor, 726 px off). On the new tree: smooth
+      drag 40 × (+12, -5) and 40 × (-12, +5), one-step (+340, 0), (0, -250), (-200, +250), (+340, -100): 0 airborne
+      samples, same platform, every offset exact at the end. Move into the top strip: he and the apps fall from their own spots.
+    - A walk across the platform shifts with it and ends at its goal (3 px short, as always).
+    - Removing the widget under him: he and the apps fall and land.
+    - Doze: forced sleep, dormant, drag 40 × (+12, -5): he wakes after 120-280 ms, then rides exactly, keeps sleeping,
+      re-dozes about 1-4 s after the drag. 7 runs clean. One early run (before I reset my test overrides) had him fall off
+      and skate after the wake; not reproduced in 7 more runs. Treat as unconfirmed.
+    - DS-19-only commit: built HEAD + DS-19 hunks with `g.platformByKey` on the two `app.js` lines; same ride cases pass.
+      So that substitution works.
+  - Code review so far: no findings. `refreshWidgets()` per frame is cheap; `widgetMoveT` and the 250 ms poll look right.
+  - Left: perf A/B for DS-19 is covered by the DS-21 ABBA (not run yet); then verdict.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (edge cases)
   - 2026-11-26 · developer · Open · plan written; not started
   - 2026-11-29 · Dev · In Progress · ride fix done and repros pass; perf A/B 3 of 4 runs; paused (usage limits)
+  - 2026-11-30 · Dev · In Review · refreshWidgets() microbench 0.5 µs/call (≈0.002 % of a core at 30/s); hunk list final
 
 ## DS-20 · In front of a full-screen widget he can ride something invisible and sleep floating off-screen
-- **Type:** Bug · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Observation:**
   - A tear into a full-screen Clock put him in the front layer.
   - He then did `ride` (an app, which lives behind the sheet) and fell asleep at x = 19, 58 px above the floor,
@@ -2247,13 +2283,58 @@ agents, coordinated by the WidgetSystem session (the PM).
     `appPlatforms` in `widgetPlatformsMoved`, `stickman.js` ragdoll line, `app.js` 2× `worldPlatformByKey`,
     `brain.js` `bk` weights and `actSleep`/`sleepNow`. The `roomy()`/`freeSpot` lines inside `actSleep` belong to
     DS-21.
+- **Dev notes (2026-11-30): tested; one fix; In Review.**
+  - **Test** (isolated instance, 4 widgets plus a full-screen Clock as the sheet; Orange with Paint, Code and
+    Calculator; hour pinned to 14; `canDoze` off; `actReturnBack` replaced by `actIdle` so he stays in front;
+    `actTearIn()` forced whenever he was behind; `fastForward(0.5)` per sample; `sleepNow` wrapped to log every
+    sleep spot):
+
+    | run | samples in front | non-floor/ledge platforms in his list | stood on | front-off acts chosen | sleeps | bad sleep spots |
+    |---|---|---|---|---|---|---|
+    | natural chill, 1 200 samples | 1 124 (562 s) | **0** | floor 1 114, air 10 | **0** (wander, idle, flip, meditate, moonwalk, dance, handstand, sneeze, sleep) | 2 (x 110, 943) | **0** |
+    | forced naps at the edges, 480 samples | 404 | **0** | floor 404 | **0** | 10 | **0** |
+
+    - QA's case, repeated: put on the floor at x 19, 28, 30, 36 or 39 (left) and 1 814–1 835 (right, screen 1 854),
+      then `actSleep()`: every time a `bedtime` walk, then sleep at x **58–59** or **1 795–1 796** (margin
+      50 × scale 1.15 = 57.5). All on the floor, in front.
+    - Apps keep standing on widgets while he is in front: 1 629 app samples on a widget top vs 65 in the air (hops).
+  - **Fix found by the test (`brain.js actSleep`):** a walk stops within 3 px of its goal, so a `bedtime` walk to
+    exactly the margin could stop 2.5 px short. `fine()` then failed and he never slept (x 30 → stopped at 55, margin
+    57.5). The goal is now `m + 3` from each edge (both clamps).
+  - **Not tested:** a fight in front (`fightFront` keeps the old rules: no widgets for anyone; code path unchanged).
+  - **Performance:** no rendering change; only his choice of acts in front differs. The `ds-awake` A/B is in DS-21.
+  - **Hunks (DS-20), final:**
+    - `game.js rebuildPlatforms()`: the comments, `front` without `fightFront`, `ledges`, the widget loop's
+      `this.fightFront ? [] :`, and the block at the end (`worldRef`, `platforms` slice, `stickWorld`, `platMap`
+      from `this.platforms`, `worldMap`); `worldPlatformByKey()` and the comment on `platformByKey()`.
+    - `stickman.js` ragdoll step: `g.stickWorld || g.world`.
+    - `app.js`: `g.worldPlatformByKey` in the ground block and for the goal platform (see DS-19's overlap note).
+    - `brain.js choose()`: `bk` and its uses; `actSleep()` (guard, `bedtime`) and `sleepNow()` (the old body).
+    - Inside `actSleep()` these lines are DS-21's: `roomy` (and `&& roomy()` in `fine`), and the
+      `if (pl.kind === 'widget' && !g.spotFree(...))` block. A DS-20-only commit drops them.
+- **Review + QA (2026-11-30, in progress, paused; snapshot snap15; QA):**
+  - Verified:
+    - In-page fake sheet with a hole ledge, 480 samples in front: 0 platforms other than floor/ledge, stood on floor 365 /
+      ledge 113 / air 2, 24 sleeps, all at x 56-65 or 1795-1796 on the floor, or on the ledge. 15 `bedtime` walks, 0 failed
+      (margin line `m + 3` works: walks stop within 3 px, so he stops at >= m).
+    - Real tear (Clock expanded 14 s, collapsed after): he climbs through, platforms in front are floor + ledge only; forced
+      nap at x 24 gave a bedtime walk and sleep at x 59. Back layer after collapse.
+    - Fight in front (the case dev did not test), fake sheet, autopilot, 3 fights each on new and HEAD: no widget
+      platforms, nobody on a widget, layer front, ends back in chill/back with widgets back. Same as HEAD (ragdoll
+      sinking below the floor line shows in HEAD too). Also: tear/front chill then fight, then back: platforms right.
+  - Finding (Low, not blocking): `brain.js actSleep` on a widget whose visible part is under ~57 px from a screen edge
+    (widget dragged almost off-screen, e.g. x = 1795): the goal x is clamped to `w - m - 3`, off the platform, he walks to
+    the platform edge, `fine()` fails, `bedtime` ends, and he re-chooses. He did not sleep there in 20 s, but wandered off.
+    Suggest: if `pl.x1 + 4 > g.w - m` or `pl.x2 - 4 < m`, use the floor.
+  - Left: regression pass numbers (petting, apps, ride acts in front over minutes), then verdict. Leaning Accepted.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (tears)
   - 2026-11-26 · developer · Open · plan written; not started
   - 2026-11-29 · Dev · In Progress · code written, untested; paused (usage limits)
+  - 2026-11-30 · Dev · In Review · front chill tested: 0 widget/app/object platforms, 0 front-off acts, 12 sleeps all ≥ 57 px from the edges; bedtime margin fix
 
 ## DS-21 · Apps clip at the screen edges and pile onto Mochi
-- **Type:** UX · **Severity:** Low · **Status:** In Progress · **Reporter:** QA
+- **Type:** UX · **Severity:** Low · **Status:** In Review · **Reporter:** QA
 - **Observation** (28 min of chill):
   - Apps often stop with their centre 13–22 px from the edge, half off-screen. In 2-second samples:
     Brushy 69×, Dev 21×, Calc 10×.
@@ -2292,10 +2373,89 @@ agents, coordinated by the WidgetSystem session (the PM).
   - Hunks (DS-21): `util.js`; `game.js` import line, the spots section after `platformUnderPoint`, the
     `spawnFileCopy` clamp; `objects.js` import and settle clamp; `app.js` import and `chillThink`; `stickman.js`
     import and `walkTo`; `brain.js` `randomSpot`, `actSit`, and `roomy`/`freeSpot` in `actSleep`.
+- **Dev notes (2026-11-30): tested and measured; one more fix; In Review.**
+  - **Mochi's rect:** `ctx.desktop.actors()` gives Mochi 56×50 with its bottom exactly on its widget's top
+    (y 748–798 for a top at 798). The `pl.y − 140 … pl.y + 30` band in `takenOn` catches it there and on a hop;
+    no tuning needed.
+  - **Chill simulation** (isolated instances side by side, same widgets: Clock, System, Mochi on its nest, Orange;
+    roster Paint, Code, Calculator, Settings; hour pinned to 14; `canDoze` off; 840 samples × `fastForward(2)` =
+    28 min; HEAD from a clean copy of the last commit):
+
+    | metric (samples) | HEAD run 1 | HEAD run 2 | new run 1 | new run 2 |
+    |---|---|---|---|---|
+    | app centre < 22 px from an edge (of ~3 320) | 82 | 71 | **0** | **0** |
+    | app centre < 30 px | 82 | 76 | 2 | 0 |
+    | Orange < 30 px (of ~630–800) | 1 | 12 | 7 | 2 |
+    | file copy centre < 48 px | 87 / 297 | 7 / 186 | 1 / 135 | 2 / 221 |
+    | pairs on a widget top < 30 px apart | 436 | 531 | 21 | 20 |
+    | creature overlapping Mochi on its nest | 526 | 613 | 42 | 35 |
+    | app walks started (all reasons) | 561 | 561 | 507 | 494 |
+
+    - The Orange < 30 px samples on the new tree are him juggling at x 21 after landing there (not a stroll; walks
+      are clamped to `EDGE`).
+    - The remaining Mochi overlaps are mostly short passes: Mochi moves in real time while the game runs ~2 400×
+      faster, so a spot chosen as free can be under Mochi a moment later.
+  - **Fix found by the test (`tricks.js actFish`):** he fished from the widget edge Mochi sat on (29 of the 84
+    samples where he overlapped Mochi). `actFish` now uses the same check as `actSit`: an edge clear of the
+    others (`spotFree`, 40 px) with room for the rod, the other edge if not, else a wander. His Mochi overlaps went
+    84 → 8–25 samples.
+  - **Paints:** move-alongs are one-off walks, and the app walks started went down 10 % (561 → 494–507 per 28 min),
+    because a crowded spot no longer leads to walking back and forth.
+  - **`ds-awake` A/B** (WidgetSystem `tools/perf/perf_run.py`, 12 ABBA cycles, port 47844, HEAD copy vs the live
+    tree with DS-19 + DS-20 + DS-21; background 0.2–0.5 cores, not busy). Phase A (shown) values; A−B for web and
+    the compositor:
+
+    | run | web A−B % | python A−B % | compositor Δ % | iGPU Δ % | host draws/s | DS paints/s | page callbacks/s |
+    |---|---|---|---|---|---|---|---|
+    | HEAD #1 | 8.0 ±0.8 | 5.3 ±0.6 | 10.1 ±1.7 | 15.1 | 13.8 | 8.1 ±1.3 | 31.4 |
+    | new #1 | 9.6 ±1.3 | 5.4 ±0.7 | 10.5 ±1.6 | 14.9 | 13.3 | 8.8 ±0.4 | 35.2 |
+    | new #2 | 8.9 ±2.1 | 5.6 ±1.3 | 8.2 ±1.5 | 8.8 | 11.0 | 7.8 ±1.3 | 35.3 |
+    | HEAD #2 | 8.3 ±0.7 | 5.1 ±0.4 | 7.8 ±1.1 | 7.1 | 10.9 | 8.3 ±0.7 | 31.3 |
+
+    - Paints are the same within noise (DS 8.1–8.3 vs 7.8–8.8/s; host draws 10.9–13.8 vs 11.0–13.3/s).
+    - Web is 0.6–1.6 points higher on the new tree in both pairs, inside the error bars. The +4 callbacks/s are
+      DS-19's 250 ms dormant poll (microbench: µs per call, see DS-19), so I don't expect a real CPU cost, but the
+      reviewer may want one more pair.
+    - Two more runs were discarded: the screen blanked during them (host draws 0, compositor Δ 0.2).
+  - **Hunks (DS-21), final:** `util.js`; `game.js` import line, the spots section after `platformUnderPoint`
+    (`otherActors`, `takenOn`, `spotFree`, `freeSpot`), the `spawnFileCopy` clamp; `objects.js` import and settle
+    clamp; `app.js` `EDGE` import and `chillThink` (move-along check, free-spot strolls); `stickman.js` `EDGE` import
+    and `walkTo`; `tricks.js actFish` (`sideOk`); `brain.js` `randomSpot`, `actSit`, and in `actSleep` the `roomy`
+    line, `&& roomy()` in `fine`, and the `if (pl.kind === 'widget' && !g.spotFree(...))` block (its
+    `x < m || x > g.w - m` test included).
+- **Review + QA (2026-11-30, in progress, paused; snapshot snap15; QA):**
+  - Verified:
+    - 28-min chill sims (840 × fastForward(2), roster paint/code/calculator/settings, hour 14), 3 runs per tree, same layout:
+
+      | metric | HEAD (3 runs) | new (3 runs) |
+      |---|---|---|
+      | app centre < 22 px from an edge (~3 300 samples) | 56, 79, 95 | 0, 0, 0 |
+      | app centre < 30 px | 68, 79, 110 | 0, 0, 0 |
+      | file copy centre < 48 px | 0/135, 16/270, 26/180 | 6/289, 1/135, 4/270 |
+      | pairs on a widget top < 30 px | 60, 29, 53 | 40, 31, 30 |
+      | creature over Mochi | 331, 0, 0 | 4, 16, 8 |
+      | app walks started | 597, 520, 549 | 606, 563, 518 |
+
+      My layout shows far fewer HEAD crowds than dev's; the pairs metric does not separate the trees here.
+    - Controlled crowd: all 4 apps + him dropped on Mochi's widget. HEAD (Mochi on its nest): they stay: 27 pairs in
+      70 samples, 70 samples over Mochi. New: they spread within ~10 s: 0-2 pairs, 0-2 over Mochi.
+    - File copies: spawn at x 5 / 20 / 1840 / 1850 lands at 60 / 60 / 1794 / 1794 and stays after a shove (HEAD: 57 / 42 / 1806 / 1796).
+    - `actFish` free-edge check (Mochi forced to each edge): picks the other edge 40/40, wanders when both edges are
+      taken, 40/40. (The pet widget's left edge is < 80 px, so the original rule always chose the right edge: unchanged.)
+    - Orange within 30 px of an edge while juggling (`tricks.js actJuggle` stops where he stands; the balls spread 25 px
+      each side, so they clip at x < ~25): 0-9 samples of ~700. Cosmetic, not worth a ticket; optional fix is a
+      walk to >= 40 px before juggling.
+  - Note (existing behavior, not a regression): `app.js chillThink` returns early while he sleeps, so an app that
+    Mochi walks under keeps overlapping until he wakes (25-70 s).
+  - Left: the `ds-awake` ABBA pair and the load-independent timing of `freeSpot`/`takenOn` per call × calls/s were NOT
+    run yet; no web-CPU verdict. Regression: petting and apps pass (no errors on both trees); the 6-minute natural chill
+    run was interrupted (my test used an invalid app kind earlier and threw on both trees: test error, not a product bug).
+    Then verdict.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
   - 2026-11-26 · developer · Open · plan written; not started
   - 2026-11-29 · Dev · In Progress · code written, untested; paused (usage limits)
+  - 2026-11-30 · Dev · In Review · 28-min chill sim: apps < 22 px from an edge 0 (HEAD 71–82), pairs on a widget top 20 (HEAD 436–531), overlaps with Mochi 35–42 (HEAD 526–613); actFish fix; ds-awake paints same within noise
 
 ## DS-22 · Idea: let tears linger, so the hole is part of the show
 - **Type:** Feature · **Severity:** Low · **Status:** Open · **Reporter:** QA
