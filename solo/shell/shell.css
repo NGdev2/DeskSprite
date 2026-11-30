@@ -52,7 +52,13 @@ body.ws-browser { background: #3b4252 var(--ws-wallpaper, none) center / cover n
 #ws-bubbles { z-index: 8; }
 #ws-ui { z-index: 10; }
 #ws-ui > * { pointer-events: auto; }
-body.ws-hidden :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { opacity: 0; visibility: hidden; transition: opacity .25s, visibility 0s .25s; }
+/* Hide/show fades, stepped (each step is a full-layer paint): 4 paints out, 4 in (WS-27). */
+:is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { transition: opacity .25s steps(4), visibility 0s; }
+body.ws-hidden :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { opacity: 0; visibility: hidden; transition: opacity .25s steps(4), visibility 0s .25s; }
+/* After the fade the hidden layers leave rendering (display: none), so widgets' DOM writes while hidden cost no
+   paints (WS-4). content-visibility: hidden wasn't enough: some writes still painted. While asleep, the runtime
+   keeps frames from seeing a 0×0 resize, and ctx.desktop.actors() reports the rects from before. */
+body.ws-asleep :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bubbles-back, #ws-rims) { display: none; }
 #ws-rims svg { position: absolute; inset: 0; overflow: visible; }
 .ws-rim-outer { fill: none; stroke: var(--ws-rim, rgba(245, 247, 250, .95)); stroke-width: 3; stroke-linejoin: round; }
 .ws-rim-inner { fill: none; stroke: var(--ws-rim-inner, rgba(0, 0, 0, .3)); stroke-width: 1; stroke-linejoin: round; }
@@ -66,6 +72,8 @@ body.ws-hidden :is(#ws-desk, #ws-overlay, #ws-overlay-front, #ws-bubbles, #ws-bu
 .ws-frame.ws-animate { transition: left .35s cubic-bezier(.3, 1, .4, 1), top .35s cubic-bezier(.3, 1, .4, 1), width .35s cubic-bezier(.3, 1, .4, 1), height .35s cubic-bezier(.3, 1, .4, 1), border-radius .35s; }
 .ws-frame.ws-closing { opacity: 0; transform: scale(.9); }
 @keyframes ws-pop { from { opacity: 0; transform: scale(.94); } }
+/* The entrance plays once: coming back from "Hide widgets" (display: none) would replay it on every frame (WS-27). */
+.ws-frame.ws-entered { animation: none; }
 .ws-frame[data-shadow="true"] { box-shadow: var(--ws-shadow); }
 .ws-frame.ws-expanded { z-index: 4; }
 
@@ -154,7 +162,8 @@ body.ws-edit .ws-resize { opacity: 1; z-index: 6; }
 .ws-btn2.primary { background: var(--ws-accent); color: #fff; border-color: transparent; }
 
 .ws-menu {
-  position: absolute; min-width: 210px; padding: 6px; border-radius: 12px; background: var(--ws-panel);
+  /* max-content: the width doesn't depend on where the menu lands, so it can be measured before placing (WS-12) */
+  position: absolute; min-width: 210px; width: max-content; max-width: min(340px, calc(100vw - 12px)); padding: 6px; border-radius: 12px; background: var(--ws-panel);
   backdrop-filter: blur(24px) saturate(1.5); box-shadow: var(--ws-shadow); border: 1px solid var(--ws-border);
   font-size: 13px; animation: ws-menu-in .14s ease-out; user-select: none;
 }
@@ -165,6 +174,9 @@ body.ws-edit .ws-resize { opacity: 1; z-index: 6; }
 .ws-menu-item.danger:hover { background: #ff5f57; }
 .ws-menu-sep { height: 1px; margin: 5px 6px; background: var(--ws-border); }
 .ws-menu-label { padding: 4px 10px 2px; font-size: 11px; color: var(--ws-fg-muted); text-transform: uppercase; letter-spacing: .06em; }
+.ws-field-range { display: flex; align-items: center; gap: 8px; }
+.ws-field-range input { flex: 1; }
+.ws-field-val { min-width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; color: var(--ws-fg-muted); }
 .ws-seg { display: flex; gap: 3px; padding: 3px 6px 5px; }
 .ws-seg button {
   flex: 1; font: inherit; font-size: 12px; padding: 5px 4px; border-radius: 7px; cursor: pointer;
@@ -184,6 +196,10 @@ body.ws-edit .ws-resize { opacity: 1; z-index: 6; }
 .ws-card .icon { font-size: 26px; width: 40px; height: 40px; display: grid; place-items: center; flex: none; }
 .ws-card .icon img { width: 36px; height: 36px; object-fit: contain; }
 .ws-card .meta { flex: 1; min-width: 0; }
+.ws-count-row { display: flex; align-items: center; gap: 6px; flex: none; }
+.ws-count { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.ws-count-btn { min-width: 30px; padding-left: 0; padding-right: 0; }
+.ws-count-on, .ws-count-ask { font-size: 12px; color: var(--ws-fg-muted); }
 .ws-card .meta b { display: block; font-size: 13.5px; }
 .ws-card .meta span { font-size: 12px; color: var(--ws-fg-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -228,8 +244,10 @@ body.ws-edit .ws-resize { opacity: 1; z-index: 6; }
   position: absolute; max-width: 240px; padding: 8px 12px; border-radius: 14px; font-size: 13px; line-height: 1.35;
   background: var(--ws-panel); color: var(--ws-fg); box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
   backdrop-filter: blur(16px); transform: translate(-50%, -100%); transform-origin: 50% 100%;
-  animation: ws-bubble-in .25s cubic-bezier(.2, 1.4, .4, 1); transition: opacity .25s; pointer-events: none;
+  animation: ws-bubble-in .2s steps(2); transition: opacity .2s steps(1); pointer-events: none;   /* stepped: every frame is a full-layer paint */
 }
 .ws-bubble::after { content: ""; position: absolute; left: 50%; bottom: -6px; width: 12px; height: 12px; margin-left: -6px; background: inherit; transform: rotate(45deg); border-radius: 0 0 3px 0; }
 .ws-bubble.out { opacity: 0; }
+.ws-bubble.below { transform: translate(-50%, 0); transform-origin: 50% 0; animation: none; }
+.ws-bubble.below::after { bottom: auto; top: -6px; transform: rotate(225deg); }
 @keyframes ws-bubble-in { from { opacity: 0; transform: translate(-50%, -100%) scale(.6); } }

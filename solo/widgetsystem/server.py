@@ -3,6 +3,7 @@
 Everything the web runtime needs goes through here, so the same shell runs inside the
 desktop host window (GTK/WebKit) or in any normal browser for development.
 """
+import atexit
 import hashlib
 import json
 import mimetypes
@@ -31,6 +32,67 @@ def _gsettings(schema, key):
         return out.stdout.strip().strip("'") if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+MAILTO_PARAMS = {"to", "cc", "bcc", "subject", "body"}
+
+
+def _open_target(url):
+    """What `open` may hand to xdg-open: web links, plain mail links, or a folder (the Navigator's "Open folder").
+    Never a file: xdg-open on a .desktop file, a script or an executable may launch it, which would be `run` without
+    the permission (WS-21). A folder is passed as its resolved plain path, exactly what was checked: gio reads `#`
+    and `?` in a file: URI as fragment and query, so a checked `file:///x/d#` could open the file `/x/d`."""
+    # urlparse strips leading spaces/control characters and drops tabs and newlines, but xdg-open would get the raw
+    # string: " http://x/../../f" is a relative *path* to gio. Control characters are refused everywhere; a space
+    # only in a folder (an absolute path or a file: URL, "My Widgets"), which goes to xdg-open as one argument
+    # starting with '/'. A link encodes spaces as %20.
+    if any(c < " " or c == "\x7f" for c in url):
+        raise PermissionError("open: no control characters")
+    folder_form = url.startswith("/") or url[:5].lower() == "file:"
+    if " " in url and not folder_form:
+        raise PermissionError("open: no spaces in links (encode them as %20)")
+    try:
+        u = urlparse(url)
+    except ValueError:   # e.g. "http://[": a malformed IPv6 host
+        raise PermissionError("open: not a valid link") from None
+    scheme = u.scheme.lower()
+    if scheme in ("http", "https") and u.netloc:
+        return url
+    if scheme == "mailto":
+        # Only addresses, subject and body: some mail clients attach local files for ?attach=… (exfiltration). No
+        # fragment either: a client that splits the raw string on ? and & would see parameters hidden after '#'.
+        if u.fragment or "#" in url:
+            raise PermissionError("open: mailto: links can't have a fragment")
+        # ';' is a parameter separator to some clients (parse_qs splits only on '&'), so it could hide an attach.
+        if ";" in u.query:
+            raise PermissionError("open: mailto: parameters are separated by '&' only")
+        params = parse_qs(u.query, keep_blank_values=True)
+        if any(k.lower() not in MAILTO_PARAMS for k in params):
+            raise PermissionError("open: mailto: links may only carry to, cc, bcc, subject and body")
+        # A decoded CR/LF (or other control character) in an address or value could inject a mail header.
+        if any(c < " " or c == "\x7f" for v in [unquote(u.path), *(x for vs in params.values() for x in vs)] for c in v):
+            raise PermissionError("open: mailto: fields can't contain line breaks or control characters")
+        return url
+    if scheme == "file":
+        if u.netloc.lower() not in ("", "localhost") or u.query or u.fragment or "?" in url or "#" in url:
+            raise PermissionError("open: a file:// folder URL can't have a host, query or fragment")
+        path = unquote(u.path)
+        if any(c < " " or c == "\x7f" for c in path):   # %0A etc.: the same rule as a bare path
+            raise PermissionError("open: no control characters")
+        if not path.startswith("/"):   # file:sub would be relative to the host's working directory
+            raise PermissionError("open: only http(s) and mailto: links, or a folder")
+    elif not scheme and url.startswith("/"):
+        path = url
+    else:
+        raise PermissionError("open: only http(s) and mailto: links, or a folder")
+    try:
+        real = os.path.realpath(path)
+        ok = os.path.isdir(real)
+    except (OSError, ValueError):   # e.g. an embedded NUL
+        ok = False
+    if not ok:
+        raise PermissionError("open: only http(s) and mailto: links, or a folder")
+    return real
 
 
 def themes_list():
@@ -74,6 +136,10 @@ class App:
         self.debug = debug
         self.bus = Bus()
         self.host = None            # set by the GTK host when present
+        # Widget capabilities (WS-1): the shell asks for one key per widget instance; privileged calls
+        # carry it and are checked against the manifest of the widget the key was issued to.
+        self.caps = {}              # cap key -> {"widget": id, "instance": id}
+        self.caps_lock = threading.Lock()
         self.sys = SysInfo()
         self.log_lock = threading.Lock()
         self.registry = Registry(self.store, self.log)
@@ -144,10 +210,31 @@ class App:
                 self.log(f"[watch] {e}")
 
     # API
+    def _grant(self, instance, widget, mount=0):
+        """Issue the capability key for one mount of a widget instance. `mount` increases with every mount:
+        the key retires the instance's keys from earlier mounts, and a late grant from an earlier mount is
+        refused instead of retiring the newer key (requests can be handled out of order)."""
+        if not self.registry.get(widget):
+            raise KeyError(f"no widget with id {widget!r}")
+        instance, mount = str(instance), float(mount or 0)
+        key = secrets.token_urlsafe(18)
+        with self.caps_lock:
+            mine = [(k, c) for k, c in self.caps.items() if c["instance"] == instance]
+            if any(c["mount"] > mount for _, c in mine):
+                raise PermissionError("stale grant: the widget was remounted")
+            for k, _ in mine:
+                del self.caps[k]
+            self.caps[key] = {"widget": widget, "instance": instance, "mount": mount}
+        return key
+
     def _require_perm(self, params, perm):
-        m = self.registry.get(params.get("widget", ""))
+        """Permission check for privileged calls. The widget is the one the capability key was issued
+        to; a client-supplied "widget" id is never trusted (WS-1)."""
+        cap = self.caps.get(params.get("cap") or "")
+        m = self.registry.get(cap["widget"]) if cap else None
         if not m or perm not in m.get("permissions", []):
             raise PermissionError(f"widget needs '{perm}' permission in widget.json")
+        return m
 
     def api(self, method, p):
         if method == "state":
@@ -166,6 +253,12 @@ class App:
             self.layout_cache = p["layout"]
             self.store.save_layout(p["layout"])
             return True
+        if method == "instance.grant":   # shell only: one capability key per mounted widget instance
+            return self._grant(p["instance"], p["widget"], p.get("mount", 0))
+        if method == "instance.revoke":
+            with self.caps_lock:
+                self.caps.pop(p.get("cap") or "", None)
+            return True
         if method == "storage.get":
             return self.store.storage_get(p["scope"])
         if method == "storage.set":
@@ -178,7 +271,7 @@ class App:
             self.log(f"[{p.get('source', 'shell')}] {p.get('level', 'info')}: {p.get('message', '')}")
             return True
         if method == "notify":
-            subprocess.Popen(["notify-send", "-a", "WidgetSystem", str(p.get("title", "")), str(p.get("body", ""))])
+            subprocess.Popen(["notify-send", "-a", "WidgetSystem", "--", str(p.get("title", "")), str(p.get("body", ""))])
             return True
         if method == "stats":
             return self.sys.stats()
@@ -195,7 +288,7 @@ class App:
                 self.host.focus()
             return bool(self.host)
         if method == "open":
-            subprocess.Popen(["xdg-open", str(p["url"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(["xdg-open", _open_target(str(p["url"]))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True
         if method == "run":
             self._require_perm(p, "shell")
@@ -264,7 +357,7 @@ class App:
             if self.host:
                 self.host.quit()
             else:
-                threading.Timer(0.2, lambda: os._exit(0)).start()
+                threading.Timer(0.2, lambda: (remove_runtime_file(), os._exit(0))).start()   # os._exit skips atexit
             return True
         if cmd.startswith("nav."):  # widgetctl browse/install/update/uninstall (navigator.py)
             return navigator.handle(self, cmd[4:], p)
@@ -386,12 +479,23 @@ def make_handler(app: App):
     return Handler
 
 
+def remove_runtime_file():
+    """On a clean quit: remove the runtime file, but only if it still names this process, so a second instance's
+    file is never deleted (WS-32). A crash may leave it; widgetctl and run.sh check that the instance answers."""
+    try:
+        if json.loads(config.RUNTIME_FILE.read_text()).get("pid") == os.getpid():
+            config.RUNTIME_FILE.unlink()
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def serve(app: App):
     httpd = ThreadingHTTPServer(("127.0.0.1", app.port), make_handler(app))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True, name="http").start()
     threading.Thread(target=app.watch_loop, daemon=True, name="watch").start()
-    config.RUNTIME_FILE.write_text(json.dumps({"port": app.port, "token": app.token, "pid": os.getpid()}))
+    config.RUNTIME_FILE.write_text(json.dumps({"port": app.port, "token": app.token, "pid": os.getpid(), "log": str(config.LOG_FILE)}))
     os.chmod(config.RUNTIME_FILE, 0o600)
+    atexit.register(remove_runtime_file)
     app.log(f"WidgetSystem serving on http://127.0.0.1:{app.port}/?token={app.token}")
     return httpd

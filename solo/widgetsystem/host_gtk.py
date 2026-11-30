@@ -3,6 +3,7 @@ below all normal windows, is hidden from Alt-Tab/taskbar/overview, and only acce
 mouse input where widgets actually are (XShape input region). Everything else
 clicks through to the desktop.
 """
+import ctypes
 import os
 
 WAYLAND_SESSION = bool(os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("XDG_SESSION_TYPE") == "wayland"
@@ -14,10 +15,11 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0")
 gi.require_version("WebKit2", "4.1")
 gi.require_foreign("cairo")
 import cairo  # noqa: E402
-from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
+from gi.repository import Gdk, GdkX11, GLib, Gtk, WebKit2  # noqa: E402,F401  (GdkX11: Gdk.Window.get_xid)
 
 
 class GtkHost:
@@ -25,6 +27,7 @@ class GtkHost:
         self.app = app
         self._region_key = None
         self._back_timer = 0
+        self._xlib = None           # (libX11, Display*) for focus without raising (Wayland), False if unavailable
         self.win = Gtk.Window(title="WidgetSystem")
         self.win.set_wmclass("widgetsystem", "WidgetSystem")
         self.win.set_decorated(False)
@@ -53,7 +56,13 @@ class GtkHost:
         settings.set_enable_developer_extras(True)
         settings.set_enable_write_console_messages_to_stdout(app.debug)
         settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
-        self.view = WebKit2.WebView.new_with_settings(settings)
+        # WebKit's own storage (localStorage, HTTP cache) in WidgetSystem's folders, not in "$XDG_DATA_HOME/<program
+        # name>" (`__main__.py` under python -m, shared with any such app). Solo mode thus stays separate without
+        # overriding XDG_DATA_HOME (WS-11, WS-18 item 7).
+        from . import config
+        data = WebKit2.WebsiteDataManager(base_data_directory=str(config.DATA_DIR / "webkit"),
+                                          base_cache_directory=str(config.CACHE_DIR / "webkit"))
+        self.view = WebKit2.WebView(web_context=WebKit2.WebContext.new_with_website_data_manager(data), settings=settings)
         self.view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
         self.view.connect("context-menu", lambda *_: True)  # the shell draws its own menus
         self.view.connect("web-process-terminated", self._on_crash)
@@ -64,6 +73,12 @@ class GtkHost:
         self.win.connect("destroy", lambda *_: Gtk.main_quit())
         self.win.connect("realize", lambda *_: self._apply_region([], False))
 
+        # Opt-in for tools/perf: count the window's paints (frames handed to the X server) into a file.
+        # Off unless WIDGETSYSTEM_PERF_FRAMES names that file: then nothing is connected.
+        if os.environ.get("WIDGETSYSTEM_PERF_FRAMES"):
+            self._perf_paints = 0
+            self.view.connect("draw", self._perf_count)
+            GLib.timeout_add(250, self._perf_dump, os.environ["WIDGETSYSTEM_PERF_FRAMES"])
         self.view.load_uri(f"http://127.0.0.1:{app.port}/?token={app.token}&host=gtk")
         self.win.show_all()
         self._apply_region([], False)
@@ -105,6 +120,17 @@ class GtkHost:
     def info(self):
         return {"kind": "gtk-x11", **self.geom}
 
+    def _perf_count(self, *_):
+        self._perf_paints += 1
+        return False
+
+    def _perf_dump(self, path):
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(f'{{"draw": {self._perf_paints}}}')
+        os.replace(tmp, path)
+        return True
+
     def _on_crash(self, view, reason):
         self.app.log(f"[host] web process terminated ({reason}), reloading")
         GLib.timeout_add(1000, lambda: (view.reload(), False)[1])
@@ -141,17 +167,42 @@ class GtkHost:
 
     def _on_press(self, _view, event):
         if not self.win.is_active():
-            self.win.present_with_time(event.time)
+            self._take_focus(event.time)    # keyboard focus for typing and Esc
         if WAYLAND_SESSION:
-            self._send_to_back_soon()   # GNOME raises a window on click: go back under the apps
+            # GNOME raises a window that is clicked for real: go back under the apps right away, in this same
+            # main-loop turn, instead of 150 ms later (WS-10). Lowering keeps the keyboard focus.
+            self._send_to_back()
         return False
+
+    def _take_focus(self, time):
+        """Keyboard focus for the layer. On Wayland this is a plain XSetInputFocus: Mutter follows it (and
+        updates _NET_ACTIVE_WINDOW) without raising, while activating the window (present) raises the whole
+        layer above the apps (WS-10). X11 sessions keep present(): keep-below windows aren't raised."""
+        if WAYLAND_SESSION and self._xlib is not False:
+            try:
+                if self._xlib is None:
+                    x = ctypes.cdll.LoadLibrary("libX11.so.6")
+                    x.XOpenDisplay.restype = ctypes.c_void_p
+                    x.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+                    x.XFlush.argtypes = [ctypes.c_void_p]
+                    dpy = x.XOpenDisplay(None)   # our own connection; GDK ignores X errors on displays it didn't open
+                    self._xlib = (x, dpy) if dpy else False
+                if self._xlib:
+                    x, dpy = self._xlib
+                    x.XSetInputFocus(dpy, self.win.get_window().get_xid(), 2, time)   # 2 = RevertToParent
+                    x.XFlush(dpy)
+                    return
+            except (OSError, AttributeError) as e:
+                self.app.log(f"[host] focus without raise unavailable ({e}); using present()")
+                self._xlib = False
+        self.win.present_with_time(time)
 
     def focus(self):
         def do():
-            self.win.present_with_time(Gdk.CURRENT_TIME)
+            self._take_focus(Gdk.CURRENT_TIME)
             self.view.grab_focus()
             if WAYLAND_SESSION:
-                self._send_to_back_soon()
+                self._send_to_back()
             return False
         GLib.idle_add(do)
 
@@ -164,10 +215,12 @@ class GtkHost:
     def _send_to_back_soon(self, delay=150):
         if self._back_timer:
             GLib.source_remove(self._back_timer)
-        self._back_timer = GLib.timeout_add(delay, self._send_to_back)
+        self._back_timer = GLib.timeout_add(delay, lambda: setattr(self, "_back_timer", 0) or self._send_to_back())
         return False
 
     def _send_to_back(self):
+        if self._back_timer:
+            GLib.source_remove(self._back_timer)
         self._back_timer = 0
         gw = self.win.get_window()
         if gw is None:
@@ -177,6 +230,7 @@ class GtkHost:
         poke.set_default_size(1, 1)
         poke.move(-20, -20)
         poke.show()
+        gw.get_display().flush()   # send the lower now, not at the end of this main-loop turn
         GLib.timeout_add(80, lambda: (poke.destroy(), False)[1])
         return False
 

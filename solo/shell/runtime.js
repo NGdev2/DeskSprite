@@ -40,6 +40,8 @@ const uid = (w) => `${w}-${Math.random().toString(36).slice(2, 7)}`;
 
 if (HOST === 'browser') document.body.classList.add('ws-browser');
 window.__wsState = S; // read-only introspection for `widgetctl eval` tests
+// Opt-in performance counters for tools/perf (shell URL with ?perf). Off: perf is null and costs nothing.
+const perf = new URLSearchParams(location.search).has('perf') ? (await import('./lib/perf.js')).createPerf() : null;
 
 // ---------------------------------------------------------------- storage
 const stores = new Map(); // scope -> {data, timer}
@@ -117,11 +119,20 @@ const ICONS = {
 };
 
 // ---------------------------------------------------------------- Instance
+// An instance whose widget isn't available (a broken manifest, an unmounted dev folder) keeps its
+// place, size, settings and storage as a placeholder frame, and comes back when the widget does (WS-5).
+const missingManifest = (id) => ({
+  id, name: id, missing: true, icon: '🧩', entry: null, styles: [], variants: [], settings: [], permissions: [],
+  expandable: false, multiInstance: false, _version: '0', _builtin: false, size: { minW: 60, minH: 40, resizable: false },
+  frame: { look: 'glass', showTitle: false, border: true, shadow: true, radius: 18, padding: 14, overflow: 'hidden', controls: true },
+});
+
+let mountCounter = 0;
 class Instance {
   constructor(cfg) {
     this.cfg = cfg;
     this.id = cfg.id;
-    this.manifest = S.widgets.get(cfg.widget);
+    this.manifest = S.widgets.get(cfg.widget) || missingManifest(cfg.widget);
     this.listeners = new Map();
     this.disposers = [];
     this.menuItems = [];
@@ -177,6 +188,7 @@ class Instance {
     el.addEventListener('contextmenu', (e) => { e.preventDefault(); frameMenu(this, e.clientX, e.clientY); });
     el.querySelector('.ws-titlebar').addEventListener('dblclick', () => this.toggleExpand());
     el.addEventListener('pointerdown', (e) => this.onPointerDown(e), true);
+    el.addEventListener('animationend', (e) => { if (e.target === el && e.animationName === 'ws-pop') el.classList.add('ws-entered'); });
     desk.append(el);
     this.applyStyle();
     this.applyRect();
@@ -264,6 +276,7 @@ class Instance {
     this.root.className = 'ws-root';
     this.root.dataset.theme = S.themePack.id;
     this.shadow.append(this.root);
+    perf?.observe(this.shadow, this.id);
     this.disposers = [];
     this.listeners = new Map();
     this.menuItems = [];
@@ -273,10 +286,19 @@ class Instance {
     this.protect = [];
     this.tearable = true;
     this.mounted = true;
+    this.mountSeq = Date.now() * 1000 + (mountCounter = (mountCounter + 1) % 1000);   // WS-1: grows across reloads too
 
-    const ro = new ResizeObserver(([e]) => this.emit('resize', { w: e.contentRect.width, h: e.contentRect.height }));
+    // Not while the frames are out of rendering (hidden: 0×0), and not the same size again on show (WS-4).
+    let seen = '';
+    const ro = new ResizeObserver(([e]) => {
+      const { width: w, height: h } = e.contentRect, key = `${w}x${h}`;
+      if (document.body.classList.contains('ws-asleep') || key === seen) return;
+      seen = key;
+      this.emit('resize', { w, h });
+    });
     ro.observe(content);
     this.disposers.push(() => ro.disconnect());
+    if (m.missing) { this.showMissing(); return; }
 
     try {
       await Promise.all([...links.map((l) => l.loaded), loadStore('i-' + this.id), loadStore('w-' + m.id)]);
@@ -296,21 +318,39 @@ class Instance {
     if (!this.mounted) return;
     this.mounted = false;
     try { this.unmountFn?.(this.ctx); } catch (e) { reportError(this, e); }
-    for (const d of this.disposers.reverse()) { try { d(); } catch (e) { reportError(this, e); } }
+    const disposers = this.disposers;   // swapped out first: tracked cleanups remove themselves from the live list
     this.disposers = [];
+    for (const d of disposers.reverse()) { try { d(); } catch (e) { reportError(this, e); } }
     for (const o of Object.values(this.overlayHosts)) o.host.remove();
     this.overlayHosts = {};
     this.actors.clear();
     for (const b of [...this.bubbles.values()]) b.close();
     tickets.instanceGone(this);
+    if (this.cap) { // WS-1: retire this mount's capability key
+      this.cap.then((cap) => call('instance.revoke', { cap }), () => {}).catch(() => {});
+      this.cap = null;
+    }
     updatePointerTracking();
   }
 
   async remount() {
     this.unmount();
     this.manifest = S.widgets.get(this.cfg.widget) || this.manifest;
+    this.el.querySelector('.ws-edit-name').textContent = this.displayName;   // a placeholder came back (WS-5)
     this.applyStyle();
     await this.mount();
+  }
+
+  showMissing() {
+    const box = document.createElement('div');
+    box.style.cssText = 'height:100%;display:flex;flex-direction:column;justify-content:center;gap:6px;text-align:center;font-size:12px;color:var(--ws-fg-muted)';
+    const b = document.createElement('b');
+    b.style.cssText = 'color:var(--ws-fg-strong);font-size:13px';
+    b.textContent = `“${this.cfg.widget}” isn't available`;
+    const p = document.createElement('span');
+    p.textContent = 'Its place and settings are kept. It comes back when the widget is found again.';
+    box.append(b, p);
+    this.root.replaceChildren(box);
   }
 
   showError(e) {
@@ -332,11 +372,40 @@ class Instance {
     const s = this.size;
     this.cfg.w = Math.round(clamp(w, s.minW || 60, s.maxW || innerWidth));
     this.cfg.h = Math.round(clamp(h, s.minH || 40, s.maxH || innerHeight));
+    // A widget that sizes itself is kept whole on screen from now on, after screen changes too, until the user moves
+    // or resizes it (WS-7, WS-31): 7D on a big screen fits without moving, but must come back whole on a smaller one.
+    this.cfg.fit = 'full';
+    const moved = this.fitOnScreen('full');
     this.applyRect();
+    if (moved) this.emit('move', { x: this.cfg.x, y: this.cfg.y });
     saveLayout();
   }
 
+  // Keeps the frame reachable. cfg.home keeps where the user put it, so the frame goes back once that fits again
+  // (7D → PLAN, the bigger monitor returns); cfg.fit remembers which rule applies.
+  //  'full'   (once the widget resized itself, WS-7; kept until the user moves or resizes it, WS-31): the whole
+  //           frame on screen when it fits.
+  //  'screen' (boot, monitor or resolution change, WS-6): a frame the user could still reach by dragging (a 40 px
+  //           strip and its title row on screen) stays where it is, even if parked half off screen on purpose.
+  //           One that can't be reached comes fully on screen, so it (and e.g. Mochi's nest) is easy to find.
+  fitOnScreen(mode = this.cfg.fit || 'screen') {
+    const home = this.cfg.home || { x: this.cfg.x, y: this.cfg.y };
+    const { w, h } = this.cfg;
+    const reachable = home.x >= 40 - w && home.x <= innerWidth - 40 && home.y >= 0 && home.y <= innerHeight - 30;
+    const keep = mode === 'screen' && reachable;
+    const x = Math.round(keep ? home.x : clamp(home.x, 0, Math.max(0, innerWidth - w)));
+    const y = Math.round(keep ? home.y : clamp(home.y, 0, Math.max(0, innerHeight - h)));
+    // Back at home: forget home, but a 'full' fit (WS-7) stays until the user moves or resizes the frame, so a
+    // 7D Week Plan is fitted whole again after the next screen change instead of hanging off the edge (WS-31).
+    if (x !== home.x || y !== home.y) { this.cfg.home = home; this.cfg.fit = mode; }
+    else { delete this.cfg.home; if (this.cfg.fit !== 'full') delete this.cfg.fit; }
+    const moved = x !== this.cfg.x || y !== this.cfg.y;
+    this.cfg.x = x; this.cfg.y = y;
+    return moved;
+  }
+
   moveTo(x, y) {
+    delete this.cfg.home; delete this.cfg.fit;   // placed on purpose: this is home now
     this.cfg.x = Math.round(clamp(x, -this.cfg.w + 40, innerWidth - 40));
     this.cfg.y = Math.round(clamp(y, 0, innerHeight - 30));
     this.applyRect();
@@ -444,6 +513,7 @@ class Instance {
       this.el.removeEventListener('pointerup', up);
       this.el.removeEventListener('pointercancel', up);
       this.el.classList.remove('ws-dragging');
+      delete this.cfg.home; delete this.cfg.fit;   // the user placed or sized it: this is home now
       if (!onResize) this.emit('move', { x: this.cfg.x, y: this.cfg.y });
       saveLayout();
     };
@@ -454,17 +524,65 @@ class Instance {
   }
 }
 
+// ---------------------------------------------------------------- animation loops (ctx.raf)
+// Every changed frame recomposites the whole full-screen layer, so widgets cap their frame rate.
+// Between frames a loop sleeps on a timer and asks for an animation frame only when the next one is
+// due: a 40 fps loop wakes the page 40 times a second, not at every vsync (WS-19). While widgets are
+// hidden every loop is parked (no timer, no frame request) until they are shown again (WS-4).
+const loops = new Set();
+function animLoop(fn, fps, onError, inst = null) {
+  const step = 1000 / Math.max(1, fps);
+  const L = { id: 0, timer: 0, last: performance.now(), due: 0 };
+  L.due = L.last;
+  const tick = (t) => {
+    L.id = 0;
+    if (!loops.has(L) || S.hidden) return;
+    if (t < L.due - 4) { schedule(); return; }          // an early frame: wait for the due one
+    L.due = Math.max(L.due + step, t + step / 2);        // keeps the average rate, no burst after a stall
+    const dt = Math.min(0.1, (t - L.last) / 1000);
+    L.last = t;
+    try { fn(dt, t); } catch (e) { stop(); onError(e); return; }
+    for (const b of liveBubbles) if (b.inst === inst) b.place();   // this widget's bubbles follow it in the same frame
+    schedule();
+  };
+  const schedule = () => {
+    if (!loops.has(L) || S.hidden || L.id || L.timer) return;
+    const wait = L.due - performance.now() - 2;
+    if (wait > 1) L.timer = setTimeout(() => { L.timer = 0; L.id = requestAnimationFrame(tick); }, wait);
+    else L.id = requestAnimationFrame(tick);
+  };
+  L.park = () => { clearTimeout(L.timer); cancelAnimationFrame(L.id); L.timer = L.id = 0; };
+  L.resume = () => { L.last = L.due = performance.now(); schedule(); };
+  const stop = () => { loops.delete(L); L.park(); };
+  loops.add(L);
+  schedule();
+  return stop;
+}
+
 // ---------------------------------------------------------------- ctx (the widget API)
 function makeCtx(inst) {
   const m = inst.manifest;
-  const track = (fn) => { inst.disposers.push(fn); return fn; };
+  // Cleanup of a live timer or loop. Stopping it (or a ctx.after firing) removes the entry, so the list stays
+  // as long as what is actually running, not one entry per timer ever started (WS-22).
+  const untrack = (entry) => { const k = inst.disposers.indexOf(entry); if (k >= 0) inst.disposers.splice(k, 1); };
+  const track = (stop) => { const entry = () => { untrack(entry); stop(); }; inst.disposers.push(entry); return entry; };
   const on = (name, fn) => {
     if (!inst.listeners.has(name)) inst.listeners.set(name, new Set());
     inst.listeners.get(name).add(fn);
     if (name === 'pointer') updatePointerTracking();
     return () => { inst.listeners.get(name)?.delete(fn); if (name === 'pointer') updatePointerTracking(); };
   };
-  const hostCall = (method, params = {}) => call(method, { widget: m.id, ...params });
+  const hostCall = (method, params = {}) => call(method, { ...params, widget: m.id });
+  // Permission-gated calls (run, fetch) carry this instance's capability key. The server checks the
+  // permission against the manifest the key was issued for, never a widget id in the request (WS-1).
+  // Each mount has its own number, so a late grant from an earlier mount can't retire this mount's key, and
+  // code left over from an earlier mount gets no key at all.
+  const mount = inst.mountSeq;
+  const privCall = async (method, params) => {
+    if (!inst.mounted || inst.mountSeq !== mount) throw new Error(`${m.id}: widget is not mounted`);
+    inst.cap ??= call('instance.grant', { instance: inst.id, widget: m.id, mount }).catch((e) => { inst.cap = null; throw e; });
+    return call(method, { ...params, widget: m.id, cap: await inst.cap });
+  };
 
   // One overlay host per layer: 'back' sits behind an expanded widget, 'front' above it.
   const rootFor = (layer = 'back') => {
@@ -480,6 +598,7 @@ function makeCtx(inst) {
       root.dataset.theme = S.themePack.id;
       root.style.cssText = 'position:absolute;inset:0;pointer-events:none';
       sh.append(...styleLinks(m), root);
+      perf?.observe(sh, inst.id);
       (layer === 'front' ? overlayFront : overlayLayer).append(host);
       inst.overlayHosts[layer] = { host, root };
     }
@@ -565,22 +684,16 @@ function makeCtx(inst) {
       /** Consume these keys (e.g. ['Escape']) while your widget has focus: the host won't act on them. */
       capture(list) { for (const k of list) inst.captured.add(k); return () => { for (const k of list) inst.captured.delete(k); }; },
     },
-    every: (ms, fn) => { const t = setInterval(fn, ms); return track(() => clearInterval(t)); },
-    after: (ms, fn) => { const t = setTimeout(fn, ms); return track(() => clearTimeout(t)); },
+    every: (ms, fn) => { const t = setInterval(perf ? perf.wrap(inst.id, 'every', fn) : fn, ms); return track(() => clearInterval(t)); },
+    after: (ms, fn) => {
+      const f = perf ? perf.wrap(inst.id, 'after', fn) : fn;
+      const t = setTimeout(() => { untrack(cancel); f(); }, ms);
+      const cancel = track(() => clearTimeout(t));
+      return cancel;
+    },
     raf(fn, { fps = 60 } = {}) {
-      // Every changed frame recomposites the whole full-screen layer, so let widgets cap it.
-      let id, last = performance.now(), alive = true;
-      const minStep = 1000 / fps - 2;
-      const loop = (t) => {
-        if (!alive) return;
-        if (t - last < minStep) { id = requestAnimationFrame(loop); return; }
-        const dt = Math.min(0.1, (t - last) / 1000);
-        last = t;
-        if (!S.hidden) { try { fn(dt, t); } catch (e) { reportError(inst, e); alive = false; return; } }
-        id = requestAnimationFrame(loop);
-      };
-      id = requestAnimationFrame(loop);
-      return track(() => { alive = false; cancelAnimationFrame(id); });
+      if (perf) fn = perf.wrap(inst.id, 'raf', fn);
+      return track(animLoop(fn, fps, (e) => reportError(inst, e), inst));
     },
     get theme() { return { ...S.theme }; },
     ui: { micro },
@@ -622,8 +735,8 @@ function makeCtx(inst) {
       notify: (title, body = '') => hostCall('notify', { title, body }),
       stats: () => hostCall('stats'),
       open: (url) => hostCall('open', { url }),
-      fetch: (url, opts = {}) => hostCall('fetch', { url, ...opts }),
-      run: (cmd, opts = {}) => hostCall('run', { cmd, ...opts }),
+      fetch: (url, opts = {}) => privCall('fetch', { ...opts, url }),
+      run: (cmd, opts = {}) => privCall('run', { ...opts, cmd }),
       apps: () => hostCall('apps'),
       desktopItems: () => hostCall('desktopItems'),
       focus: () => { focusInstance(inst); return hostCall('host.focus'); },
@@ -660,9 +773,13 @@ function actorsList() {
   for (const i of S.instances.values()) {
     for (const el of i.actors) {
       if (!el.isConnected) continue;
-      const r = el.getBoundingClientRect();
+      // While hidden the layers are out of rendering (no layout): report where the actor was (WS-4).
+      if (!document.body.classList.contains('ws-asleep')) {
+        const r = el.getBoundingClientRect();
+        el.wsRect = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      }
       out.push({ id: el.dataset.actor, instance: i.id, widget: i.manifest.id, ...el.actor, layer: el.dataset.layer,
-        rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } });
+        rect: el.wsRect || { x: 0, y: 0, w: 0, h: 0 } });
     }
   }
   return out;
@@ -689,6 +806,7 @@ for (const type of ['keydown', 'keyup']) {
 }
 
 // ---------------------------------------------------------------- speech bubbles
+const liveBubbles = new Set();   // {place} of every open bubble
 function say(inst, text, opts = {}) {
   // Up to 3 bubbles per widget at once, one per channel (e.g. the stickman and an app talking).
   const channel = String(opts.channel || 'main');
@@ -701,28 +819,40 @@ function say(inst, text, opts = {}) {
   const el = document.createElement('div');
   el.className = 'ws-bubble';
   (layer === 'back' ? bubbleBack : bubbleLayer).append(el);
-  let alive = true, full = String(text), shown = opts.typing ? 0 : full.length;
+  let alive = true, full = String(text), shown = opts.typing ? 0 : full.length, typeStart = performance.now(), timer = 0;
+  // Follows its anchor in the same frame as the speaker's ctx.raf loop (animLoop calls place), plus a
+  // light timer for typing and for anchors that move without a loop (a dragged frame). Never per vsync.
   const place = () => {
-    if (!alive) return;
-    let x, y;
-    if (anchor instanceof Element) { const r = anchor.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; }
-    else if (anchor && 'x' in anchor) { x = anchor.x; y = anchor.y; }
-    else { const r = inst.el.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; }
+    if (!alive || S.hidden) return;
+    if (shown < full.length) {          // typing: about 40 characters a second
+      const n = Math.min(full.length, Math.ceil((performance.now() - typeStart) * 0.04));
+      if (n !== shown) { shown = n; el.textContent = full.slice(0, n); }
+    }
+    let x, y, under;
+    if (anchor instanceof Element) { const r = anchor.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; under = r.bottom + 10; }
+    else if (anchor && 'x' in anchor) { x = anchor.x; y = anchor.y; under = y + 20; }
+    else { const r = inst.el.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top - 10; under = r.bottom + 10; }
     const bw = el.offsetWidth / 2 + 6;
+    // No room above the speaker (top edge): hang below it rather than over it (WS-2).
+    const below = y < el.offsetHeight + 6;
     const left = Math.round(clamp(x, bw, innerWidth - bw)) + 'px';
-    const top = Math.round(Math.max(el.offsetHeight + 6, y)) + 'px';
+    const top = Math.round(below ? Math.min(under, innerHeight - el.offsetHeight - 6) : y) + 'px';
     if (el.style.left !== left) el.style.left = left; // unchanged writes still cost a repaint
     if (el.style.top !== top) el.style.top = top;
-    if (opts.typing && shown < full.length) { shown += 0.6; el.textContent = full.slice(0, Math.ceil(shown)); }
-    requestAnimationFrame(place);
+    if (el.classList.contains('below') !== below) el.classList.toggle('below', below);
   };
+  const pump = () => { place(); timer = setTimeout(pump, S.hidden ? 500 : shown < full.length ? 33 : 100); };
   el.textContent = opts.typing ? '' : full;
-  place();
+  pump();
+  const follower = { place, inst };
+  liveBubbles.add(follower);
   const handle = {
-    update(t) { full = String(t); shown = opts.typing ? 0 : full.length; el.textContent = full.slice(0, shown); },
+    update(t) { full = String(t); shown = opts.typing ? 0 : full.length; typeStart = performance.now(); el.textContent = full.slice(0, shown); },
     close() {
       if (!alive) return;
       alive = false;
+      clearTimeout(timer);
+      liveBubbles.delete(follower);
       el.classList.add('out');
       setTimeout(() => el.remove(), 260);
       if (inst.bubbles.get(channel) === handle) inst.bubbles.delete(channel);
@@ -750,8 +880,11 @@ function frameMenu(inst, x, y) {
     m.expandable ? { icon: inst.cfg.expanded ? '⤡' : '⤢', label: inst.cfg.expanded ? 'Exit full screen' : 'Expand to full screen', action: () => inst.toggleExpand() } : null,
     m.settings?.length ? { icon: '⚙', label: 'Settings…', action: () => openSettings(inst) } : null,
     { kind: 'label', label: 'Look' },
+    // A theme lists the looks that differ in it (Night Cron's glass is already nearly opaque, so Solid looked the
+    // same, WS-18); the instance's current look always stays visible.
     { kind: 'seg', value: s.look, onChange: (v) => inst.setStyle({ look: v }),
-      options: [{ label: 'Glass', value: 'glass' }, { label: 'Tint', value: 'tint' }, { label: 'Solid', value: 'solid' }, { label: 'Clear', value: 'clear' }] },
+      options: [{ label: 'Glass', value: 'glass' }, { label: 'Tint', value: 'tint' }, { label: 'Solid', value: 'solid' }, { label: 'Clear', value: 'clear' }]
+        .filter((o) => !S.themePack.looks || S.themePack.looks.includes(o.value) || o.value === s.look) },
     { kind: 'seg', value: `${!!s.showTitle}|${!!s.border}`, onChange: (v) => inst.setStyle({ showTitle: v[0] === 't', border: v.endsWith('true') }),
       options: [{ label: 'Title', value: `${!s.showTitle}|${!!s.border}` }, { label: 'Border', value: `${!!s.showTitle}|${!s.border}` }]
         .map((o, i) => ({ ...o, label: (i === 0 ? s.showTitle : s.border) ? `✓ ${o.label}` : o.label })) },
@@ -767,27 +900,37 @@ function frameMenu(inst, x, y) {
 }
 
 function launcherMenu(e, el) {
-  const r = el.getBoundingClientRect();
-  ui.menu(r.left - 200, r.top - 170, [
+  ui.menu(0, 0, [
     { icon: '＋', label: 'Add widget…', action: openGallery },
     { icon: '⬢', label: 'Navigator…', action: showNavigator },
     { icon: '✎', label: S.edit ? 'Finish editing' : 'Edit widgets', action: () => setEdit(!S.edit) },
     { icon: S.hidden ? '◉' : '◌', label: S.hidden ? 'Show widgets' : 'Hide widgets', action: toggleHidden },
-    { icon: S.config.tears !== false ? '☑' : '☐', label: 'Characters may tear full-screen widgets', action: () => {
+    { icon: S.config.tears !== false ? '☑' : '☐', label: 'Characters may tear full-screen widgets', keepOpen: true, action: () => {
       S.config.tears = S.config.tears === false;
       call('config.set', { key: 'tears', value: S.config.tears });
+      return { icon: S.config.tears ? '☑' : '☐' };   // the menu stays open, so the change is visible (WS-18)
     } },
     { kind: 'label', label: 'Theme' },
     { kind: 'seg', value: S.themePack.id, onChange: (id) => call('theme.set', { id }),
       options: S.themes.map((t) => ({ label: t.name, value: t.id })) },
     { icon: '?', label: 'Help & shortcuts', action: () => { ui.helpDialog(); scheduleRegion(); } },
     { icon: '↻', label: 'Reload all', action: () => location.reload() },
-  ]);
+  ], { anchor: el.getBoundingClientRect() });
   scheduleRegion();
 }
 
+// The ✦ Widgets panel shows how many copies of each widget (per variant) are on the desktop, with + and ×; × removes
+// the newest copy and asks first when that copy has saved data (WS-25). Map order is the order copies were added.
+const copiesOf = (w, variant) => [...S.instances.values()].filter((i) => i.cfg.widget === w.id
+  && (variant ? i.cfg.variant === variant : !w.variants?.length || !i.cfg.variant));
+const newestCopy = (w, variant) => copiesOf(w, variant).at(-1);
 function openGallery() {
-  ui.gallery([...S.widgets.values()], (w, variant) => addInstance(w.id, { variant }), { onClose: scheduleRegion });
+  ui.gallery([...S.widgets.values()], (w, variant) => addInstance(w.id, { variant }), {
+    onClose: scheduleRegion,
+    count: (w, variant) => copiesOf(w, variant).length,
+    remove: (w, variant) => newestCopy(w, variant)?.close(),
+    hasData: (w, variant) => { const i = newestCopy(w, variant); return !!i && Object.keys(stores.get('i-' + i.id)?.data || {}).length > 0; },
+  });
   scheduleRegion();
 }
 
@@ -805,8 +948,19 @@ function setEdit(on) {
   scheduleRegion();
 }
 
+let asleepTimer = 0;
 function toggleHidden() {
   S.hidden = !S.hidden;
+  for (const L of loops) S.hidden ? L.park() : L.resume();
+  // After the fade-out the hidden layers leave rendering (content-visibility, ws-asleep): any DOM write under
+  // `visibility: hidden` still costs a full-layer paint (a blink, a bubble, a stats refresh; WS-4, WS-23).
+  clearTimeout(asleepTimer);
+  if (S.hidden) asleepTimer = setTimeout(() => { actorsList(); document.body.classList.add('ws-asleep'); }, 300);
+  else if (document.body.classList.contains('ws-asleep')) {
+    // Back into rendering at opacity 0 first, so taking ws-hidden off below fades in instead of popping (WS-27).
+    document.body.classList.remove('ws-asleep');
+    getComputedStyle(desk).opacity;   // style flush
+  }
   document.body.classList.toggle('ws-hidden', S.hidden);
   broadcast('visibility', { visible: !S.hidden });
   scheduleRegion();
@@ -834,6 +988,20 @@ function updateExitPill() {
 }
 
 // ---------------------------------------------------------------- instances
+// After a monitor or resolution change, frames saved off the current screen come back within reach (WS-6).
+function fitAll() {
+  // Until the window has the size the host reports, innerWidth/innerHeight are a temporary size: fitting then
+  // would pull frames in and push them back a moment later. The resize event brings the real size.
+  const hs = S.host?.size;
+  if (hs && (Math.abs(innerWidth - hs.w) > 2 || Math.abs(innerHeight - hs.h) > 2)) return;
+  let moved = false;
+  for (const i of S.instances.values()) {
+    if (i.fitOnScreen()) { moved = true; i.emit('move', { x: i.cfg.x, y: i.cfg.y }); }
+    i.applyRect();
+  }
+  if (moved) saveLayout();
+}
+
 function freeSpot(w, h) {
   const taken = [...S.instances.values()].map((i) => i.rect());
   const hit = (x, y) => taken.some((r) => x < r.x + r.w + 12 && x + w + 12 > r.x && y < r.y + r.h + 12 && y + h + 12 > r.y);
@@ -886,6 +1054,7 @@ function defaultLayout() {
 // ---------------------------------------------------------------- input region (click-through)
 let regionTimer = 0, lastRegion = '';
 function scheduleRegion() { clearTimeout(regionTimer); regionTimer = setTimeout(updateRegion, 16); }
+const snappedRows = new WeakMap();   // interactive overlay -> its last [top, bottom] grid rows (updateRegion)
 function updateRegion() {
   if (HOST === 'browser') return;
   const anyExpanded = [...S.instances.values()].some((i) => i.cfg.expanded);
@@ -894,10 +1063,31 @@ function updateRegion() {
   else {
     const rects = [];
     const add = (r, pad = 0) => { if (r.width && r.height) rects.push([r.left - pad, r.top - pad, r.width + 2 * pad, r.height + 2 * pad].map(Math.round)); };
+    // Interactive overlays move (creatures): pad them and snap outward to a grid, so the region only
+    // changes when one crosses a cell, not on every frame it moves (WS-19). 16 px + a 5 px pad keeps the
+    // click-blocking band around a creature at 5–20 px (32 px blocked up to ~42 px of desktop, WS-28).
+    const G = 16;
+    const addSnapped = (el, pad) => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const x = Math.floor((r.left - pad) / G) * G, x1 = Math.ceil((r.right + pad) / G) * G;
+      let y = Math.floor((r.top - pad) / G) * G, y1 = Math.ceil((r.bottom + pad) / G) * G;
+      // Rows keep a little slack: a creature bobbing in place (Mochi's 3 px waddle) used to flip the rows on every
+      // step where its padded edge sat next to a grid line, ~8 region updates/s. The previous rows stay while the
+      // element is still inside them with at least 1 px of its pad, the rows are at most one step from the fresh
+      // ones, and the band they leave is at most pad + G + 3 px (the bob), so a creature that moved down or an
+      // overlay that shrank doesn't keep a tall region (WS-28).
+      const prev = snappedRows.get(el), slack = pad - 1, cap = pad + G + 3;
+      if (prev && r.top - pad + slack >= prev[0] && r.bottom + pad - slack <= prev[1]
+        && Math.abs(y - prev[0]) <= G && Math.abs(y1 - prev[1]) <= G
+        && r.top - prev[0] <= cap && prev[1] - r.bottom <= cap) [y, y1] = prev;
+      snappedRows.set(el, [y, y1]);
+      rects.push([x, y, x1 - x, y1 - y]);
+    };
     if (!S.hidden) {
       for (const i of S.instances.values()) {
         add(i.el.getBoundingClientRect(), 6);
-        for (const el of i.interactive) if (el.isConnected) add(el.getBoundingClientRect(), 10);
+        for (const el of i.interactive) if (el.isConnected) addSnapped(el, 5);
       }
     }
     for (const el of document.getElementById('ws-ui').children) add(el.getBoundingClientRect());
@@ -909,7 +1099,13 @@ function updateRegion() {
     call('host.inputRegion', payload).catch(() => {});
   }
 }
-setInterval(updateRegion, 120); // keeps up with moving interactive overlays (creatures)
+ui.onModalChange(scheduleRegion);
+// Keeps up with moving interactive overlays (creatures). Without any, a once-a-second check is a safety net.
+let regionTicks = 0;
+setInterval(() => {
+  if (HOST === 'browser') return;
+  if (++regionTicks % 8 === 0 || (!S.hidden && [...S.instances.values()].some((i) => i.interactive.size))) updateRegion();
+}, 120);
 
 // ---------------------------------------------------------------- errors
 function reportError(inst, e) {
@@ -993,10 +1189,11 @@ function onEvent(type, data) {
     case 'theme-pack': applyThemePack(data.id); break;
     case 'host':
       S.host = data;
-      for (const i of S.instances.values()) i.applyRect();
+      fitAll();
       break;
     case 'widgets':
       S.widgets = new Map(data.map((w) => [w.id, w]));
+      for (const i of S.instances.values()) if (i.manifest.missing && S.widgets.has(i.cfg.widget)) i.remount();
       refreshNavigator();
       break;
     case 'widget-removed': // uninstalled through the Navigator: close its instances
@@ -1041,19 +1238,22 @@ async function boot() {
   }
 
   let cfgs = st.layout?.instances;
-  if (!cfgs) {
+  // Solo mode has no launcher to add the widget back, so an empty layout means "start fresh" there (WS-15).
+  if (!cfgs || (S.config.solo && !cfgs.length)) {
     for (const d of defaultLayout()) await addInstance(d.widget, { x: d.x, y: d.y });
   } else {
     for (const cfg of cfgs) {
-      if (!S.widgets.has(cfg.widget)) { log('warn', `widget ${cfg.widget} not found; instance ${cfg.id} skipped`); continue; }
+      if (!S.widgets.has(cfg.widget)) log('warn', `widget ${cfg.widget} not found; instance ${cfg.id} kept as a placeholder`);
       const inst = new Instance({ ...cfg, expanded: false });
       S.instances.set(cfg.id, inst);
     }
+    fitAll();   // before mounting: widgets start at their reachable spot (Mochi at its nest, WS-6)
     await Promise.all([...S.instances.values()].map((i) => i.mount()));
   }
+  fitAll();
   listen(onEvent);
   saveLayout();
-  addEventListener('resize', () => { for (const i of S.instances.values()) i.applyRect(); scheduleRegion(); });
+  addEventListener('resize', () => { fitAll(); scheduleRegion(); });
 }
 
 boot().catch((e) => { reportError(null, e); document.body.textContent = 'WidgetSystem failed to start: ' + e; });

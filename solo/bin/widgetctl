@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Control a running WidgetSystem.
 
-  widgetctl start                 start WidgetSystem in the background
-  widgetctl quit                  stop it
+  widgetctl start [--port N] ...  start WidgetSystem in the background; waits for it to answer and prints its
+                                  port, or "failed to start" with the end of its log (exit 1)
+  widgetctl stop | quit           stop it ("... is not running" and exit 0 if it isn't)
   widgetctl list                  available widgets and placed instances
   widgetctl add <widget> [json]   add an instance (json = initial settings)
   widgetctl remove <instance>     remove an instance
@@ -25,23 +26,69 @@
   widgetctl url                   print the dev URL (open in a normal browser)
   widgetctl log [-n N] [-f]       print the last N log lines (default 50); -f follows
 """
+import fcntl
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / (os.environ.get("WIDGETSYSTEM_INSTANCE", "widgetsystem") + ".json")
-LOG = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "widgetsystem/widgetsystem.log"
+INSTANCE = os.environ.get("WIDGETSYSTEM_INSTANCE", "widgetsystem")
+CMD = os.environ.get("WIDGETCTL_CMD", "widgetctl")    # how hints name this tool (run.sh sets it to itself)
+HINT = shlex.quote(CMD)                               # CMD as typed in a hint (a path with a space is quoted)
+START_WAIT = 5    # seconds start waits for the new instance to answer (it usually takes well under 1 s)
+
+
+def runtime_file(instance=INSTANCE):
+    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"{instance}.json"
+
+
+RUNTIME = runtime_file()
+
+
+def display_name(instance=INSTANCE):
+    return instance[5:] if instance.startswith("solo-") else "WidgetSystem"
+
+
+def default_log(instance=INSTANCE):
+    """Where config.py puts an instance's log: solo instances keep theirs in
+    ~/.local/share/widgetsystem-solo/<id>/ (setup_solo sets that, WS-15)."""
+    if instance.startswith("solo-"):
+        return Path.home() / ".local/share/widgetsystem-solo" / instance[5:] / "widgetsystem/widgetsystem.log"
+    if os.environ.get("WIDGETSYSTEM_DATA_DIR"):
+        return Path(os.environ["WIDGETSYSTEM_DATA_DIR"]) / "widgetsystem.log"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "widgetsystem/widgetsystem.log"
+
+
+def log_file():
+    """The running instance's log (from its runtime file), else default_log()."""
+    try:
+        return Path(json.loads(RUNTIME.read_text())["log"])
+    except (OSError, ValueError, KeyError):
+        return default_log()
+
+
+def running(runtime=RUNTIME):
+    """The runtime file's info if that instance answers, else None (no file, or a stale one after a crash)."""
+    try:
+        i = json.loads(runtime.read_text())
+        req = urllib.request.Request(f"http://127.0.0.1:{i['port']}/api/ctl.list", data=b"{}",
+                                     headers={"X-WS-Token": i["token"], "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=1).read()
+        return i
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def info():
     try:
         return json.loads(RUNTIME.read_text())
     except (OSError, ValueError):
-        sys.exit("WidgetSystem is not running (widgetctl start)")
+        sys.exit(f"{display_name()} is not running ({HINT} start)")
 
 
 def call(method, params=None, timeout=10):
@@ -51,7 +98,10 @@ def call(method, params=None, timeout=10):
     try:
         res = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
     except OSError as e:
-        sys.exit(f"cannot reach WidgetSystem: {e}")
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, ConnectionError):       # a stale runtime file after a crash (WS-35)
+            sys.exit(f"{display_name()} is not running ({HINT} start)")
+        sys.exit(f"cannot reach {display_name()}: {e}")
     if not res["ok"]:
         sys.exit(res["error"])
     return res["result"]
@@ -114,19 +164,22 @@ def nav_change(cmd, wid, yes):
 
 RUN_SH = """#!/bin/sh
 # Run this widget standalone: no WidgetSystem install needed (Linux, Python 3 + GTK3 + WebKit2GTK 4.1).
-#   ./run.sh          start it (it sits on your desktop, below your windows)
-#   ./run.sh stop     stop it
+#   ./run.sh [--port N]  start it (it sits on your desktop, below your windows). The default port is derived from
+#                        the widget id (47810-47999); use --port if that one is taken. Prints the port, or
+#                        "failed to start" with the end of the log and exits 1.
+#   ./run.sh stop        stop it (says "<id> is not running" and exits 0 if it isn't)
 #   ./run.sh theme glass|night-cron
+#   ./run.sh log [-f]    its log
 # Generated by `widgetctl export-solo`; the runner in solo/ is a copy of WidgetSystem.
 cd "$(dirname "$0")" || exit 1
-ID=$(python3 -c 'import json; print(json.load(open("widget.json"))["id"])')
-CTL="env WIDGETSYSTEM_INSTANCE=solo-$ID python3 solo/bin/widgetctl"
+ID=$(python3 -c 'import json; print(json.load(open("widget.json"))["id"])') || exit 1
+export WIDGETSYSTEM_INSTANCE="solo-$ID" WIDGETCTL_CMD="$0"
 case "${1:-start}" in
-  start) PYTHONPATH="$PWD/solo" setsid python3 -m widgetsystem --solo "$PWD" >/dev/null 2>&1 &
-         echo "started $ID (./run.sh stop to stop it)" ;;
-  stop)  $CTL quit && echo "stopped $ID" ;;
-  *)     $CTL "$@" ;;
+  start) [ $# -gt 0 ] && shift ;;
+  -*)    ;;
+  *)     exec python3 solo/bin/widgetctl "$@" ;;
 esac
+exec python3 solo/bin/widgetctl start --solo "$PWD" "$@"
 """
 
 
@@ -154,6 +207,101 @@ def export_solo(target):
     print(f"exported runner {rev} to {solo} and wrote {run}")
 
 
+def pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:      # kill(0, 0) would signal our own process group: always "alive"
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
+def start(args):
+    """Start an instance in the background (WS-33): stderr (tracebacks, "port in use") goes to its log, then wait
+    for it to answer and say on which port, or say it failed and show the end of the log (exit 1)."""
+    import time
+    args = list(args)
+    instance = INSTANCE
+    for k, a in enumerate(args):          # --solo DIR: the instance is solo-<id>; make DIR absolute (cwd changes)
+        if a == "--solo" and k + 1 < len(args) or a.startswith("--solo="):
+            d = Path(args[k + 1] if a == "--solo" else a[7:]).expanduser().resolve()
+            try:
+                instance = "solo-" + (json.loads((d / "widget.json").read_text()).get("id") or d.name)
+            except (OSError, ValueError) as e:
+                sys.exit(f"{d}: cannot read widget.json ({e})")
+            args[k:k + 2 if a == "--solo" else k + 1] = ["--solo", str(d)]
+            break
+    name, runtime = display_name(instance), runtime_file(instance)
+    if any(a in ("-h", "--help") for a in args):     # argparse prints help to stdout, which start drops
+        os.chdir(REPO)
+        os.execv(sys.executable, [sys.executable, "-m", "widgetsystem", *args])
+    stop_hint = f"{HINT} stop to stop it"
+    # One start at a time per instance (WS-35): the lock is held from the check until the new instance answers,
+    # so a parallel start waits and then sees "already running". It is released when we exit; the child doesn't
+    # inherit it. (Autostart runs `python3 -m widgetsystem` directly and is not covered.)
+    try:
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(runtime.with_suffix(".lock"), "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        lock = None     # can't lock (read-only or foreign run dir): start anyway; the in-process check still guards
+    i = running(runtime)
+    if i:
+        print(f"{name} is already running on port {i['port']} ({stop_hint})")
+        return
+    log = default_log(instance)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a") as out:
+        pos = out.tell()
+        out.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {CMD} start {' '.join(args)}\n")
+        out.flush()
+        # stdout is dropped: everything the app prints there it also writes to the log itself
+        proc = subprocess.Popen([sys.executable, "-m", "widgetsystem", *args], cwd=REPO, start_new_session=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=out)
+    deadline = time.monotonic() + START_WAIT
+    while time.monotonic() < deadline and proc.poll() is None:
+        i = running(runtime)
+        if i and i.get("pid") == proc.pid:
+            print(f"started {name} on port {i['port']} ({stop_hint})")
+            return
+        time.sleep(0.1)
+    if proc.poll() is None:
+        sys.exit(f"{name} is still starting but doesn't answer after {START_WAIT} s; see {log}\n{tail(log, pos)}")
+    sys.exit(f"{name} failed to start, see {log}\n{tail(log, pos)}")
+
+
+def tail(path, pos, n=6):
+    """The last n lines this start wrote to the log (from byte pos on), indented."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(pos)
+            lines = f.read().decode(errors="replace").splitlines()[1:]    # [0] is the start marker
+    except OSError:
+        return ""
+    lines = [re.sub(r"token=[^\s&]+", "token=***", line) for line in lines]     # the log has the access token
+    return "\n".join("  " + line for line in lines[-n:]) or "  (nothing in the log)"
+
+
+def stop():
+    """Ask the instance to quit and wait for it to exit; "not running" (exit 0) when it isn't (WS-33)."""
+    import time
+    i = running()
+    if not i:
+        print(f"{display_name()} is not running")
+        return
+    call("ctl.quit")
+    pid = i.get("pid")
+    for _ in range(50):
+        if not (pid_alive(pid) if pid else running()):   # no pid in the file: wait until it stops answering
+            print(f"stopped {display_name()}")
+            return
+        time.sleep(0.1)
+    sys.exit(f"{display_name()} was asked to quit but is still running after 5 s" + (f" (pid {pid})" if pid else ""))
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -162,15 +310,23 @@ def main(argv):
     if cmd == "export-solo":
         return export_solo(Path(rest[0]).expanduser().resolve())
     if cmd == "start":
-        subprocess.Popen([sys.executable, "-m", "widgetsystem", *rest], cwd=REPO, start_new_session=True,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print("started")
+        start(rest)
+    elif cmd in ("stop", "quit"):
+        stop()
     elif cmd == "url":
         i = info()
         print(f"http://127.0.0.1:{i['port']}/?token={i['token']}")
     elif cmd == "log":
         n = rest[rest.index("-n") + 1] if "-n" in rest else "50"
-        os.execvp("tail", ["tail", "-n", n, *(["-f"] if "-f" in rest else []), str(LOG)])
+        # masked like start's tail: the log has the access token (`url` prints it on purpose)
+        p = subprocess.Popen(["tail", "-n", n, *(["-f"] if "-f" in rest else []), str(log_file())],
+                             stdout=subprocess.PIPE, text=True)
+        try:
+            for line in p.stdout:
+                print(re.sub(r"token=[^\s&]+", "token=***", line), end="", flush=True)
+        except KeyboardInterrupt:
+            p.terminate()
+        sys.exit(p.wait())
     elif cmd == "list":
         r = call("ctl.list")
         print("Widgets:")
@@ -205,7 +361,7 @@ def main(argv):
         if not rest or rest[0].startswith("-"):
             sys.exit(f"usage: widgetctl {cmd} <id>")
         nav_change(cmd, rest[0], "--yes" in rest or "-y" in rest)
-    elif cmd in ("edit", "gallery", "toggle", "reload", "devtools", "quit", "navigator"):
+    elif cmd in ("edit", "gallery", "toggle", "reload", "devtools", "navigator"):
         call(f"ctl.{cmd}")
     else:
         sys.exit(f"unknown command {cmd!r}; see widgetctl --help")
