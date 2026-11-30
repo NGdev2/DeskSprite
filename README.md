@@ -63,9 +63,13 @@ fast and he gets annoyed, and an annoyed stickman picks fights. Settings: name, 
 size, talking, mischief level, surprise challenges, apps waking up on their own, file
 copies, sound.
 
+![Orange doodles a heart, juggles, chats with Foxy the browser and naps on a widget](docs/media/orange-life.gif)
+
 **Fight mode** (Esc or 🏳️ ends it). The **❓ Help** button in the top bar (or **?** / **H**) opens
 the guide at any time, and a strip under the allies shows every shape you can draw and the keys.
 Esc in a fight only ends the fight, even with a full-screen widget open.
+
+![A drawn spear hits him, he steals your sword and fires an energy blast at your cursor](docs/media/fight-draw.gif)
 
 | key | tool | |
 |---|---|---|
