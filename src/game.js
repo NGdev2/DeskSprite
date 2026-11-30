@@ -273,8 +273,11 @@ export class Game {
     for (const t of this.sheet?.tears || []) {
       if (t.ledge?.w > 24) P.push({ x1: t.ledge.x + 4, x2: t.ledge.x + t.ledge.w - 4, y: t.ledge.y, key: 't:' + t.id, kind: 'ledge' });
     }
-    const front = this.stick?.layer === 'front';
-    for (const wd of front ? [] : this.widgetRects) {   // in front of the sheet the widgets behind it are out of reach
+    // a fight in front of the sheet paints everyone in front: nobody reaches the widgets behind it (DS-8). In chill
+    // only he climbs through, so only he is cut off from what's behind (DS-20).
+    const front = this.stick?.layer === 'front' && !this.fightFront;
+    const ledges = P.length;
+    for (const wd of this.fightFront ? [] : this.widgetRects) {
       const r = wd.rect;
       if (r.w < 30 || r.y < 110 * (this.settings.scale || 1)) continue; // no room to stand above it
       P.push({ x1: r.x + 4, x2: r.x + r.w - 4, y: r.y, key: 'w:' + wd.id, kind: 'widget', mine: wd.id === this.ctx.id });
@@ -293,13 +296,18 @@ export class Game {
       if (a.mode !== 'ground' || !a.alive) continue;
       P.push({ x1: a.x - 18, x2: a.x + 18, y: a.y - 14 - 44, key: 'a:' + a.id, kind: 'app' });
     }
-    this.platforms = P;
+    // Apps and objects live behind the sheet and keep its widgets (worldRef). In front of it (DS-20) he can only
+    // stand on what's drawn in front: the floor and the holes' ledges, never a widget, an app or an object.
     this.worldRef = { platforms: P, w };
+    this.platforms = front ? P.slice(0, ledges) : P;
+    this.stickWorld = front ? { platforms: this.platforms, w } : this.worldRef;
     this.platMap.clear();
-    for (const p of P) this.platMap.set(p.key, p);
+    for (const p of this.platforms) this.platMap.set(p.key, p);
+    this.worldMap = front ? new Map(P.map((p) => [p.key, p])) : this.platMap;
   }
 
   platformByKey(k) { return this.platMap.get(k) || null; }   // his platforms
+  worldPlatformByKey(k) { return this.worldMap.get(k) || null; }   // the apps' (behind the sheet)
 
   // Has a widget someone may stand on moved or gone since the platforms were last built?
   widgetPlatformsMoved() {

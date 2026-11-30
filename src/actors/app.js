@@ -180,7 +180,7 @@ export class AppActor {
     // ground
     // ride the platform it stands on (a dragged widget carries it), else find what's under it
     // (the anchor carries its key: after a jump or a tumble onto another platform there's nothing to follow yet)
-    let pl = this.platKey ? g.platformByKey(this.platKey) : null;
+    let pl = this.platKey ? g.worldPlatformByKey(this.platKey) : null;
     if (pl && this.rideKey === pl.key) {
       this.x += pl.x1 - this.rideX1;
       if (this.goal?.key === pl.key) this.goal.x += pl.x1 - this.rideX1;
@@ -203,7 +203,7 @@ export class AppActor {
     let moving = false;
     const speed = this.speed * (this.job ? 2.6 : 1);   // Binny hurries to the mess
     if (this.goal) {
-      const gp = this.goal.key ? g.platformByKey(this.goal.key) : null;
+      const gp = this.goal.key ? g.worldPlatformByKey(this.goal.key) : null;
       if (gp && gp.key !== pl.key) {
         const tx = clamp(this.goal.x, gp.x1 + 10, gp.x2 - 10);
         if (Math.abs(tx - this.x) < 200 || this.x <= pl.x1 + 6 || this.x >= pl.x2 - 6) this.jump(tx, gp.y);

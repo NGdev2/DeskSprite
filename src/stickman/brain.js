@@ -145,31 +145,34 @@ export class Brain {
     // naps: a tired stickman sleeps soon; at night he's drowsy, but after a nap he stays up a while
     const napOk = g.t > (this.napAt || 0);
     const napW = N.energy < 25 ? 40 : !napOk ? 0 : night ? (N.energy < 90 ? 12 : 3) : N.energy < 50 ? 4 : 0.5;
+    // In front of a full-screen widget (DS-20) the apps, objects, widgets and his drawings are all behind it: only
+    // what he does on his own, on the floor or a hole's ledge, is seen. bk = 0 turns the rest off.
+    const bk = s.layer === 'front' ? 0 : 1;
     const opts = [
-      { w: cookie ? 50 : 0, f: () => this.actEat(cookie) },
-      { w: ball ? 25 + (100 - N.fun) * 0.3 : 0, f: () => this.actBall(ball) },
+      { w: cookie ? 50 * bk : 0, f: () => this.actEat(cookie) },
+      { w: ball ? (25 + (100 - N.fun) * 0.3) * bk : 0, f: () => this.actBall(ball) },
       { w: napW, f: () => this.actSleep() },
       { w: 14, f: () => this.actWander() },
       { w: 6, f: () => this.actIdle() },
       { w: g.widgetPlatforms().length ? 8 : 0, f: () => this.actSit() },
-      { w: apps.length ? 7 : 0, f: () => this.actChat(pick(apps)) },
-      { w: 4 + (100 - N.fun) * 0.06, f: () => this.actDoodle() },
+      { w: apps.length ? 7 * bk : 0, f: () => this.actChat(pick(apps)) },
+      { w: (4 + (100 - N.fun) * 0.06) * bk, f: () => this.actDoodle() },
       { w: 4, f: () => this.actExercise() },
       { w: g.widgetPlatforms().length > 1 ? 5 : 0, f: () => this.actParkour() },
-      { w: g.settings.apps && g.apps.length < g.maxApps ? 3 + (100 - N.fun) * 0.04 : 0, f: () => this.actSummon() },
-      { w: g.settings.files ? (files.length ? 5 : 2) * mis : 0, f: () => this.actFiles(files) },
-      { w: 2.5 * mis, f: () => this.actPrank() },
+      { w: g.settings.apps && g.apps.length < g.maxApps ? (3 + (100 - N.fun) * 0.04) * bk : 0, f: () => this.actSummon() },
+      { w: g.settings.files ? (files.length ? 5 : 2) * mis * bk : 0, f: () => this.actFiles(files) },
+      { w: 2.5 * mis * bk, f: () => this.actPrank() },
       { w: g.pointer.x >= 0 ? 4 : 0, f: () => this.actFollowCursor() },
       { w: 3, f: () => this.actMeditate() },
       { w: 2.5, f: () => this.actHandstand() },
       { w: 1.2, f: () => this.actSneeze() },
-      { w: s.plat && s.plat.x2 - s.plat.x1 > 300 ? 3.5 : 0, f: () => this.actSkate() },
-      { w: 3, f: () => this.actJuggle() },
+      { w: s.plat && s.plat.x2 - s.plat.x1 > 300 ? 3.5 * bk : 0, f: () => this.actSkate() },
+      { w: 3 * bk, f: () => this.actJuggle() },
       { w: g.widgetPlatforms().length ? 3 : 0, f: () => this.actFish() },
-      { w: 2.5, f: () => this.actPortal() },
+      { w: 2.5 * bk, f: () => this.actPortal() },
       { w: 2.5, f: () => this.actMoonwalk() },
-      { w: 2.5, f: () => this.actPlane() },
-      { w: apps.length ? 2.5 : 0, f: () => this.actRide() },
+      { w: 2.5 * bk, f: () => this.actPlane() },
+      { w: apps.length ? 2.5 * bk : 0, f: () => this.actRide() },
       { w: N.food < 30 ? 6 : 0, f: () => this.actComplain('hungry') },
       { w: N.fun < 25 ? 5 : 0, f: () => this.actComplain('bored') },
       { w: g.settings.surpriseFights && !g.sheet ? (N.anger > 60 ? 30 : 0.5 * mis) : 0, f: () => this.actChallenge() },
@@ -240,7 +243,33 @@ export class Brain {
 
   // At night a nap is a real sleep (1.5–3 min); by day he wakes once rested, but not before 20 s.
   // Either way the next nap waits a few minutes, so a rested stickman doesn't doze off in a loop.
+  // He lies down only somewhere solid and fully on screen (DS-20): on the floor, a widget or a hole's ledge, at
+  // least ~50 px from the screen edges. If he isn't, he walks there first.
   actSleep() {
+    const s = this.s, g = this.g;
+    const m = 50 * s.scale;
+    const bed = (p) => p && (p.kind === 'floor' || p.kind === 'widget' || p.kind === 'ledge');
+    const fine = () => s.onGround && bed(s.plat) && s.x >= m - 2 && s.x <= g.w - m + 2;
+    if (fine()) return this.sleepNow();
+    // a spot on the floor beside what he stands on, not under it (a goal straight below makes him hop in place)
+    const floorX = () => {
+      const p = s.plat;
+      let x = clamp(s.x, m + 3, g.w - m - 3);   // walks stop within 3 px of the goal
+      if (p && p.kind !== 'floor' && x > p.x1 - 20 && x < p.x2 + 20) x = p.x2 < g.w / 2 ? p.x2 + 30 : p.x1 - 30;
+      return clamp(x, m + 3, g.w - m - 3);
+    };
+    let pl = bed(s.plat) ? s.plat : g.floor;
+    if (pl.x1 + 10 > g.w - m - 3 || pl.x2 - 10 < m + 3) pl = g.floor;   // a widget dragged (almost) off-screen: no room on it
+    let x = pl === s.plat ? clamp(clamp(s.x, pl.x1 + 10, pl.x2 - 10), m + 3, g.w - m - 3) : floorX();
+    s.walkTo(x, pl);
+    this.start('bedtime', () => {
+      if (s.goal || !s.onGround) return false;
+      if (fine()) this.sleepNow();
+      return !fine();
+    }, { max: 12 });
+  }
+
+  sleepNow() {
     const s = this.s, g = this.g, N = this.needs;
     const hour = new Date().getHours(), night = hour >= 23 || hour < 6;
     this.say(line('sleepy'));

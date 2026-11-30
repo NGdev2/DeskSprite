@@ -187,7 +187,7 @@ export class Stickman {
 
     if (this.mode === 'ragdoll') {
       const [vx0, vy0] = this.rag.velocity();
-      this.rag.step(dt, g.world);
+      this.rag.step(dt, g.stickWorld || g.world);   // in front of a sheet: only the floor and hole ledges
       const [vx1, vy1] = this.rag.velocity();
       const dv = Math.hypot(vx1 - vx0, vy1 - vy0);
       if (dv > 900 && !this.rag.pin) g.onRagImpact?.(dv);
