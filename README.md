@@ -12,6 +12,8 @@ becomes an arena. You draw weapons, throw him around, drop bombs and call lightn
 steals your drawings, draws his own swords, fires energy blasts at your cursor, cracks the
 "screen", possesses your apps and buries you in fake error dialogs.
 
+![He tears through a full-screen widget, and fsck patches the hole](https://raw.githubusercontent.com/NGdev2/WidgetSystem/main/docs/media/tear-and-repair.gif)
+
 ## Nothing real is ever touched
 
 - The manifest asks for **no permissions** (`"permissions": []`), so the widget can't run
@@ -25,15 +27,16 @@ steals your drawings, draws his own swords, fires energy blasts at your cursor, 
 
 ## Run it
 
-**Standalone** (Linux with Python 3, GTK 3 and WebKit2GTK 4.1):
+**Standalone**. Linux with Python 3, GTK 3 and WebKit2GTK 4.1 and the GObject bindings; on Debian/Ubuntu:
+`sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1`
 
 ```sh
 git clone https://github.com/NGdev2/DeskSprite && cd DeskSprite
 ./run.sh          # ./run.sh stop to stop him
 ```
 
-**Inside [WidgetSystem](https://github.com/NGdev2/WidgetSystem)**: install it from the Navigator
-(✦ → Navigator…), or register a local checkout:
+**Inside [WidgetSystem](https://github.com/NGdev2/WidgetSystem)**: open ✦ → Navigator… → DeskSprite → Install
+(or `widgetctl install desksprite && widgetctl add desksprite`), or register a local checkout:
 
 ```sh
 widgetctl path add "$PWD"     # run inside your DeskSprite clone
