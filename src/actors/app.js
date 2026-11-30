@@ -4,7 +4,7 @@ import { Body, rectShape, GRAVITY, landing, platformUnder } from '../world/physi
 import { Projectile, TextBlock } from '../world/objects.js';
 import { APPS, TIERS, tierOf, appLine } from './lore.js';
 import { artImage, urlImage } from './art.js';
-import { clamp, rand, pick, chance, sign, TAU, nextId, dist } from '../util.js';
+import { clamp, rand, pick, chance, sign, TAU, nextId, dist, EDGE } from '../util.js';
 
 const SIZE = 44;
 // Normal-tier damage per hit for each kind of attack; the app's tier multiplies it (TIERS.dmg).
@@ -236,13 +236,25 @@ export class AppActor {
     // everyone keeps quiet while the stickman naps
     if (g.stick.action?.name === 'sleep') { this.talkT = Math.max(this.talkT, 5); return; }
     this.idleT -= dt;
+    // standing half off-screen (landed there) or on top of someone on a widget: move along soon (DS-21)
+    this.crowdT = (this.crowdT ?? rand(1, 3)) - dt;
+    if (this.crowdT <= 0 && !this.goal) {
+      this.crowdT = 3;
+      if (this.x < EDGE || this.x > g.w - EDGE || (pl.kind === 'widget' && !g.spotFree(pl, this, this.x, 30))) this.idleT = Math.min(this.idleT, rand(0.5, 1.5));
+    }
     if (this.idleT <= 0 && !this.goal) {
       this.idleT = rand(6, 16);   // calm between strolls: every moving frame costs a full-screen recomposite
-      if (chance(0.25)) {
-        // hop to another platform sometimes
-        const other = pick(g.platforms.filter((p) => p.x2 - p.x1 > 80));
-        if (other) this.walkTo(rand(other.x1 + 20, other.x2 - 20), other);
-      } else this.walkTo(clamp(this.x + rand(-200, 200), pl.x1 + 10, pl.x2 - 10));
+      // a free spot (DS-21): on screen, clear of the others and of Mochi; a crowded widget sends it elsewhere
+      const here = chance(0.25) ? null : g.freeSpot(pl, this, this.x + rand(-200, 200));
+      if (here !== null) this.walkTo(here);
+      else {
+        const others = g.appPlatforms.filter((p) => p.key !== pl.key && p.x2 - p.x1 > 80 && p.kind !== 'ledge');
+        for (let i = 0; i < 3 && others.length; i++) {
+          const other = others.splice(Math.floor(Math.random() * others.length), 1)[0];
+          const x = g.freeSpot(other, this);
+          if (x !== null) { this.walkTo(x, other); break; }
+        }
+      }
     }
     this.talkT -= dt;
     if (this.talkT <= 0) {

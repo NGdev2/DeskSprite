@@ -1,5 +1,8 @@
 // Small math and randomness helpers shared by every module.
 export const TAU = Math.PI * 2;
+// Chill spots keep this far from the screen edges (DS-21): a creature's centre (half an app is 22 px), a file
+// copy's centre (its label is up to ~90 px wide).
+export const EDGE = 30, FILE_EDGE = 60;
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const rand = (a = 1, b) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));

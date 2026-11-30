@@ -15,7 +15,7 @@ import { platformUnder } from './world/physics.js';
 import { Arena } from './ui/arena.js';
 import { Hitboxes } from './ui/hitboxes.js';
 import { Cleanup } from './world/cleanup.js';
-import { clamp, rand, pick, chance, dist, TAU } from './util.js';
+import { clamp, rand, pick, chance, dist, TAU, EDGE, FILE_EDGE } from './util.js';
 
 // Repaint rate in chill while something moves (fights run at 60). The host recomposites the whole
 // screen on every change, so this is the main cost of an awake stickman: measured (DS-11) about
@@ -408,6 +408,54 @@ export class Game {
   widgetPlatforms() { return this.platforms.filter((p) => p.kind === 'widget' && p.x2 - p.x1 > 40); }
   platformUnderPoint(x, y) { return platformUnder(this.platforms, clamp(x, 1, this.w - 1), y, 0) || this.floor; }
 
+  // ---------------------------------------------------------------- spots (DS-21)
+  // Other widgets' creatures (Mochi, fsck) as the host sees them, read at most once a second.
+  otherActors() {
+    const now = performance.now();
+    if (!this.actorsSeen || now - this.actorsSeen.t > 1000) {
+      let list = [];
+      try { list = (this.ctx.desktop.actors?.() || []).filter((a) => a.instance !== this.ctx.id && a.rect && a.layer !== 'front'); } catch { /* older host */ }
+      this.actorsSeen = { t: now, list };
+    }
+    return this.actorsSeen.list;
+  }
+
+  // Where on a platform others stand or are heading, as [x1, x2] ranges `gap` wide on each side: the apps, him,
+  // and another widget's creature in the space just above it (Mochi on its widget).
+  takenOn(pl, who, gap = 48) {
+    const out = [];
+    for (const a of this.apps) {
+      if (a === who || !a.alive || a.mode !== 'ground') continue;
+      const x = a.goal ? a.goal.x : a.x;
+      if ((a.goal?.key || a.platKey) === pl.key) out.push([x - gap, x + gap]);
+    }
+    const s = this.stick;
+    if (s && s !== who && s.layer === 'back' && (s.goal?.key || s.platKey) === pl.key) {
+      const x = s.goal ? s.goal.x : s.x;
+      out.push([x - gap, x + gap]);
+    }
+    for (const a of this.otherActors()) {
+      const r = a.rect;
+      if (r.y + r.h > pl.y - 140 && r.y < pl.y + 30 && r.x < pl.x2 && r.x + r.w > pl.x1) out.push([r.x - 26, r.x + r.w + 26]);
+    }
+    return out;
+  }
+
+  spotFree(pl, who, x, gap = 48) { return !this.takenOn(pl, who, gap).some(([a, b]) => x > a && x < b); }
+
+  // A free x on a platform for `who`, at least EDGE from the screen edges and clear of everyone on it (takenOn),
+  // nearest to `want` (random when no `want`). null when there's no room: the caller tries another platform.
+  freeSpot(pl, who, want = null, gap = 48) {
+    const lo = Math.max(pl.x1 + 12, EDGE), hi = Math.min(pl.x2 - 12, this.w - EDGE);
+    if (hi < lo) return null;
+    const taken = this.takenOn(pl, who, gap);
+    const free = [];
+    for (let x = lo; x <= hi; x += 8) if (!taken.some(([a, b]) => x > a && x < b)) free.push(x);
+    if (!free.length) return null;
+    if (want === null) return pick(free);
+    return free.reduce((best, x) => (Math.abs(x - want) < Math.abs(best - want) ? x : best));
+  }
+
   // ---------------------------------------------------------------- helpers used by actors
   after(ms, fn) {
     this.timers.push({ t: ms / 1000, fn });
@@ -559,6 +607,8 @@ export class Game {
     const s = this.stick;
     plat = plat || platformUnder(this.platforms, s.x, s.y, 3) || this.floor;
     x = x ?? clamp(s.x + s.dir * rand(50, 110), plat.x1 + 26, plat.x2 - 26);
+    const lo = Math.max(plat.x1 + 26, FILE_EDGE), hi = Math.min(plat.x2 - 26, this.w - FILE_EDGE);
+    if (lo <= hi) x = clamp(x, lo, hi);   // its label fits on screen (DS-21)
     const f = new FileCopy(item, x, plat.y - 24);
     if (this.mode !== 'fight') f.life = 90;
     this.addObject(f);

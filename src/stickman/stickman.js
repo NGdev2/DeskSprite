@@ -3,7 +3,7 @@
 // Decisions live in brain.js. This file only does what it's told, physically.
 import { POSES, pose, blendPose, fk, lowestOffset, dims, draw as drawRig } from './rig.js';
 import { Ragdoll, GRAVITY, landing, platformUnder, JOINTS } from '../world/physics.js';
-import { clamp, damp, lerp, rand, sign, segDist, TAU } from '../util.js';
+import { clamp, damp, lerp, rand, sign, segDist, TAU, EDGE } from '../util.js';
 
 const EASE = (t) => t * t * (3 - 2 * t);
 
@@ -63,7 +63,8 @@ export class Stickman {
 
   // ------------------------------------------------------------ commands
   walkTo(x, plat = null, run = false) {
-    this.goal = { x: clamp(x, 10, this.g.w - 10), key: plat ? plat.key : null, run };
+    const m = this.g.mode === 'chill' ? EDGE : 10;   // chill strolls stay clear of the screen edges (DS-21)
+    this.goal = { x: clamp(x, m, this.g.w - m), key: plat ? plat.key : null, run };
   }
   stop() { this.goal = null; }
   faceTo(x) { if (Math.abs(x - this.x) > 3) this.dir = sign(x - this.x); }

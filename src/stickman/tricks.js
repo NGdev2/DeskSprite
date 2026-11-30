@@ -1,7 +1,7 @@
 // Extra personality: the little things he does when nobody's fighting him, and a few
 // special fight moves. Installed onto Brain.prototype so they read like brain methods.
 import { Drawn, Ball } from '../world/objects.js';
-import { clamp, rand, pick, chance, sign, lerp, dist, TAU } from '../util.js';
+import { clamp, rand, pick, chance, sign, lerp, dist, TAU, EDGE } from '../util.js';
 
 // Draw a prop in the air with the drawing animation, without making a physics object.
 function sketchProp(brain, pts, dur, material, then) {
@@ -172,7 +172,11 @@ const tricks = {
     const pls = g.widgetPlatforms().filter((p) => p.y < g.h - 200);
     if (!pls.length) return this.actWander();
     const pl = pick(pls);
-    const right = pl.x2 < g.w - 80 && (pl.x1 < 80 || chance(0.5));
+    // an edge clear of the apps and Mochi (DS-21), with room for the rod on screen
+    const sideOk = (r) => (r ? pl.x2 < g.w - 80 : pl.x1 + 6 >= EDGE) && g.spotFree(pl, s, r ? pl.x2 - 6 : pl.x1 + 6, 40);
+    let right = pl.x2 < g.w - 80 && (pl.x1 < 80 || chance(0.5));
+    if (!sideOk(right)) right = !right;
+    if (!sideOk(right)) return this.actWander();
     const x = right ? pl.x2 - 6 : pl.x1 + 6;
     s.walkTo(x, pl);
     const st = { phase: 'go', bite: rand(6, 14), dip: 0 };

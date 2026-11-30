@@ -9,7 +9,7 @@ import { makeItem } from '../world/sketch.js';
 import { installTricks } from './tricks.js';
 import { installLayers } from './layers.js';
 import { GRAVITY } from '../world/physics.js';
-import { clamp, rand, pick, chance, weighted, sign, dist, lerp, segDist } from '../util.js';
+import { clamp, rand, pick, chance, weighted, sign, dist, lerp, segDist, EDGE } from '../util.js';
 import { APPS } from '../actors/lore.js';
 
 const POPUPS = [
@@ -206,6 +206,11 @@ export class Brain {
     const g = this.g;
     const pls = g.platforms.filter((p) => p.x2 - p.x1 > 40 && p.kind !== 'object' && p.kind !== 'app');
     const pl = pick(pls);
+    // on a widget: a spot clear of the apps and of Mochi (DS-21); a crowded one sends him to the floor
+    if (pl.kind === 'widget') {
+      const x = g.freeSpot(pl, this.s);
+      return x !== null ? { pl, x } : { pl: g.floor, x: rand(g.floor.x1 + 10, g.floor.x2 - 10) };
+    }
     return { pl, x: rand(pl.x1 + 10, pl.x2 - 10) };
   }
 
@@ -220,7 +225,11 @@ export class Brain {
   actSit() {
     const g = this.g, s = this.s;
     const pl = pick(g.widgetPlatforms());
-    const right = chance(0.5);
+    // an edge nobody (an app, Mochi) is sitting on and that's on screen (DS-21)
+    const edgeOk = (x) => x >= EDGE && x <= g.w - EDGE && g.spotFree(pl, s, x, 40);   // walks stay ≥ EDGE in chill
+    let right = chance(0.5);
+    if (!edgeOk(right ? pl.x2 - 6 : pl.x1 + 6)) right = !right;
+    if (!edgeOk(right ? pl.x2 - 6 : pl.x1 + 6)) return this.actIdle();
     const x = right ? pl.x2 - 6 : pl.x1 + 6;
     s.walkTo(x, pl);
     const dur = rand(10, 25);
@@ -249,7 +258,8 @@ export class Brain {
     const s = this.s, g = this.g;
     const m = 50 * s.scale;
     const bed = (p) => p && (p.kind === 'floor' || p.kind === 'widget' || p.kind === 'ledge');
-    const fine = () => s.onGround && bed(s.plat) && s.x >= m - 2 && s.x <= g.w - m + 2;
+    const roomy = () => s.plat.kind !== 'widget' || g.spotFree(s.plat, s, s.x, 36);   // not on Mochi or an app (DS-21)
+    const fine = () => s.onGround && bed(s.plat) && s.x >= m - 2 && s.x <= g.w - m + 2 && roomy();
     if (fine()) return this.sleepNow();
     // a spot on the floor beside what he stands on, not under it (a goal straight below makes him hop in place)
     const floorX = () => {
@@ -261,6 +271,10 @@ export class Brain {
     let pl = bed(s.plat) ? s.plat : g.floor;
     if (pl.x1 + 10 > g.w - m - 3 || pl.x2 - 10 < m + 3) pl = g.floor;   // a widget dragged (almost) off-screen: no room on it
     let x = pl === s.plat ? clamp(clamp(s.x, pl.x1 + 10, pl.x2 - 10), m + 3, g.w - m - 3) : floorX();
+    if (pl.kind === 'widget' && !g.spotFree(pl, s, x, 36)) {
+      x = g.freeSpot(pl, s, x, 36);
+      if (x === null || x < m || x > g.w - m) { pl = g.floor; x = floorX(); }
+    }
     s.walkTo(x, pl);
     this.start('bedtime', () => {
       if (s.goal || !s.onGround) return false;

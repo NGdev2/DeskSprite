@@ -1,6 +1,6 @@
 // Things that exist in the game world besides characters.
 import { Body, rectShape, polyArea } from './physics.js';
-import { simplify, polyLength, rand, pick, TAU, nextId, clamp } from '../util.js';
+import { simplify, polyLength, rand, pick, TAU, nextId, clamp, FILE_EDGE } from '../util.js';
 import { artImage, urlImage, fileKind } from '../actors/art.js';
 
 export const MATERIALS = {
@@ -221,6 +221,9 @@ export class FileCopy extends Thing {
     const b = this.body;
     if (!b.static && !b.held && b.ground && b.sleep > 0.6) {
       b.a = 0; b.static = true; b.y = b.ground.y - 24;
+      // ...and hop in from a screen edge, so its label isn't cut off (DS-21)
+      const lo = Math.max(b.ground.x1 + 24, FILE_EDGE), hi = Math.min(b.ground.x2 - 24, g.w - FILE_EDGE);
+      if (lo <= hi) b.x = clamp(b.x, lo, hi);
       g.fx.dust(b.x, b.ground.y, 3);
     }
     if (this.body.y > g.h + 200) this.shatter(g);
