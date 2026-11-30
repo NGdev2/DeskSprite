@@ -2622,6 +2622,27 @@ DS-20 fix ready
 - **History:**
   - 2026-11-29 · PM · Open · added at the user's request after DS-18 was committed
 
+## DS-26 · Idea (future): a grudge meter — he starts a real fight himself, and the winner sets the terms
+- **Type:** Feature idea · **Severity:** — · **Status:** Open (idea, not planned yet) · **Reporter:** user (via PM, 2026-11-30)
+- **Idea:**
+  - A hidden **grudge / patience** meter rises when he's neglected: hungry for a long time, his break requests
+    (DS-24) ignored again and again, no petting for days. It falls with care. Not a guilt mechanic: it should feel
+    like a playful rival, rare and readable (he grumbles first, shows the meter in his nest when it's high).
+  - When it's full he writes an **angry note** (a drawn sticky note or a "letter" dialog explaining what annoyed
+    him) and **starts the fight himself** — unlike today's challenges (click to accept) or the ⚔ button.
+  - To make you notice he may stand **on top of the window you're using** (needs WS-29's above-apps window) or
+    **cover it with a drawn curtain/paper** — paint only; real windows are never minimized, moved or closed
+    (the "nothing real is touched" promise). Rare (e.g. at most once a week), never during typing bursts, video
+    calls or full-screen apps, with a settings switch.
+  - **Stakes:** before the fight he proposes a deal. If he wins, he dictates a small, harmless rule, for example:
+    a 2-minute exercise / stretch (with a timer), "learn how to pet a cat/parrot properly" (opens a tab only if
+    the user has allowed the widget to open links), or a **secret reward for him: a pet friend** (a parrot or a
+    manta ray) appears and lives with him. He names it himself; the pet's name field in settings is locked and he
+    refuses edits ("No. It was our deal. The parrot is mine."). If you win, he pays up (a gift, a drawn trophy, a
+    quieter day).
+- **Open questions:** how often is fun vs annoying; how to make it opt-in or easy to tone down; what other
+  harmless "terms" fit; the above-apps window (WS-29) first.
+
 ## QA resume notes (2026-11-26)
 - **Exploratory session, done:**
   - 28 min of chill with perf (DS-17, DS-18, DS-21);
