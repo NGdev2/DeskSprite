@@ -1,7 +1,8 @@
 # DeskSprite
 
 An *Animator vs Animation*-style stickman who lives on your desktop, built as a widget for
-[WidgetSystem](../WidgetSystem) (see its `docs/WIDGET_API.md`).
+[WidgetSystem](https://github.com/NGdev2/WidgetSystem) (see its
+[`docs/WIDGET_API.md`](https://github.com/NGdev2/WidgetSystem/blob/main/docs/WIDGET_API.md)).
 
 He's a Tamagotchi most of the time. He walks and jumps across your widgets, sits on their
 edges, sleeps, doodles in the air, plays ball and eats cookies, and chats with your apps.
@@ -27,6 +28,7 @@ steals your drawings, draws his own swords, fires energy blasts at your cursor, 
 **Standalone** (Linux with Python 3, GTK 3 and WebKit2GTK 4.1):
 
 ```sh
+git clone https://github.com/NGdev2/DeskSprite && cd DeskSprite
 ./run.sh          # ./run.sh stop to stop him
 ```
 
@@ -34,9 +36,11 @@ steals your drawings, draws his own swords, fires energy blasts at your cursor, 
 (✦ → Navigator…), or register a local checkout:
 
 ```sh
-widgetctl path add ~/Documents/Profession/projects/DeskSprite
+widgetctl path add "$PWD"     # run inside your DeskSprite clone
 widgetctl add desksprite
 ```
+
+(`widgetctl` is on your PATH after WidgetSystem's `./install.sh`; otherwise use `<WidgetSystem>/bin/widgetctl`.)
 
 Saving any file hot-reloads it. `solo/` is the bundled runner (made by `widgetctl export-solo`).
 
