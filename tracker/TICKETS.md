@@ -2148,7 +2148,7 @@ agents, coordinated by the WidgetSystem session (the PM).
   - 2026-11-29 · QA · Accepted · 3.8–4.1 lines/min (HEAD 12–13), 0 repeats in 20/20/28 min, pets/pokes/clicks answer 100%, replies never dangle, fights unchanged, CPU within noise and paints 6.6/s vs 7.2–7.4 (load 1.3–3.1)
 
 ## DS-19 · Dragging a widget he stands on doesn't carry him; he teleports or gets flung
-- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Repro:** put him on Mochi's widget, then move it with `inst.moveTo()`.
 - **Observation:**
   - **Smooth drag** (12 px right and 5 px up every 33 ms, 40 steps):
@@ -2232,28 +2232,36 @@ agents, coordinated by the WidgetSystem session (the PM).
       no `> 3 px` check for the ridden platform).
     - **Overlap with DS-20:** the ground block and the goal line in `app.js` call `g.worldPlatformByKey`, which
       DS-20 adds. For a DS-19-only commit use `g.platformByKey` on those two lines; DS-20 then swaps them.
-- **Review + QA (2026-11-30, in progress, paused; snapshot snap15; QA):**
-  - Verified:
-    - Repro on HEAD fails (41 airborne samples, apps and he end on the floor, 726 px off). On the new tree: smooth
-      drag 40 × (+12, -5) and 40 × (-12, +5), one-step (+340, 0), (0, -250), (-200, +250), (+340, -100): 0 airborne
-      samples, same platform, every offset exact at the end. Move into the top strip: he and the apps fall from their own spots.
-    - A walk across the platform shifts with it and ends at its goal (3 px short, as always).
-    - Removing the widget under him: he and the apps fall and land.
-    - Doze: forced sleep, dormant, drag 40 × (+12, -5): he wakes after 120-280 ms, then rides exactly, keeps sleeping,
-      re-dozes about 1-4 s after the drag. 7 runs clean. One early run (before I reset my test overrides) had him fall off
-      and skate after the wake; not reproduced in 7 more runs. Treat as unconfirmed.
-    - DS-19-only commit: built HEAD + DS-19 hunks with `g.platformByKey` on the two `app.js` lines; same ride cases pass.
-      So that substitution works.
-  - Code review so far: no findings. `refreshWidgets()` per frame is cheap; `widgetMoveT` and the 250 ms poll look right.
-  - Left: perf A/B for DS-19 is covered by the DS-21 ABBA (not run yet); then verdict.
+- **Review + QA (2026-11-30, QA): Accepted.** Snapshot: DeskSprite and WidgetSystem copies (DeskSprite code identical to what dev reviewed).
+  - **Repro on HEAD fails:** smooth drag 40 × (+12, −5): 41 airborne samples; he and the apps end on the floor, 726 px off.
+  - **New tree** (Sysmon widget, him + 3 apps on it, `inst.moveTo` from a page timer, 16 ms samples):
+
+    | case | airborne samples | end offset |
+    |---|---|---|
+    | smooth 40 × (+12, −5) and 40 × (−12, +5) | 0 | exact (0, 0) for him and each app |
+    | one step (+340, 0), (0, −250), (−200, +250), (+340, −100) | 0 | exact |
+    | move into the top strip (no platform) | they fall from their own spots | n/a |
+    | walk across the platform while it is dragged | none | ends at its goal (3 px short, as always) |
+    | widget removed under him | he and the apps fall and land | n/a |
+
+  - **Doze:** forced sleep, dormant, drag 40 × (+12, −5), 7 clean runs: wakes after 120–280 ms (he lags that long, 12 px
+    per 33 ms, while the loop is dormant), then rides exactly, keeps sleeping, re-dozes 1–4 s after the drag. One early
+    run had him fall off after waking; not reproduced in 7 more runs, so unconfirmed.
+  - **DS-19-only commit:** built HEAD + the DS-19 hunks with `g.platformByKey` on the two `app.js` lines: all ride cases
+    above pass. The substitution is enough.
+  - **Code review:** no findings. `refreshWidgets()` per frame, `widgetMoveT`, the 250 ms poll and the removed
+    `|dy| > 30` drop are consistent (platforms are rebuilt every step, so a platform key cannot jump levels in between).
+    Note: an app can land on another app's top after a tumble (existing behavior, same in HEAD).
+  - **Perf:** see DS-21 (ABBA A/B on the combined tree): no cost.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (edge cases)
   - 2026-11-26 · developer · Open · plan written; not started
   - 2026-11-29 · Dev · In Progress · ride fix done and repros pass; perf A/B 3 of 4 runs; paused (usage limits)
   - 2026-11-30 · Dev · In Review · refreshWidgets() microbench 0.5 µs/call (≈0.002 % of a core at 30/s); hunk list final
+  - 2026-11-30 · QA · Accepted · ride cases 0 airborne (HEAD 41); doze wake 120–280 ms; DS-19-only commit works with `platformByKey`
 
 ## DS-20 · In front of a full-screen widget he can ride something invisible and sleep floating off-screen
-- **Type:** Bug · **Severity:** Low · **Status:** In Review · **Reporter:** QA
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation:**
   - A tear into a full-screen Clock put him in the front layer.
   - He then did `ride` (an app, which lives behind the sheet) and fell asleep at x = 19, 58 px above the floor,
@@ -2312,29 +2320,66 @@ agents, coordinated by the WidgetSystem session (the PM).
     - `brain.js choose()`: `bk` and its uses; `actSleep()` (guard, `bedtime`) and `sleepNow()` (the old body).
     - Inside `actSleep()` these lines are DS-21's: `roomy` (and `&& roomy()` in `fine`), and the
       `if (pl.kind === 'widget' && !g.spotFree(...))` block. A DS-20-only commit drops them.
-- **Review + QA (2026-11-30, in progress, paused; snapshot snap15; QA):**
-  - Verified:
-    - In-page fake sheet with a hole ledge, 480 samples in front: 0 platforms other than floor/ledge, stood on floor 365 /
-      ledge 113 / air 2, 24 sleeps, all at x 56-65 or 1795-1796 on the floor, or on the ledge. 15 `bedtime` walks, 0 failed
-      (margin line `m + 3` works: walks stop within 3 px, so he stops at >= m).
-    - Real tear (Clock expanded 14 s, collapsed after): he climbs through, platforms in front are floor + ledge only; forced
-      nap at x 24 gave a bedtime walk and sleep at x 59. Back layer after collapse.
-    - Fight in front (the case dev did not test), fake sheet, autopilot, 3 fights each on new and HEAD: no widget
-      platforms, nobody on a widget, layer front, ends back in chill/back with widgets back. Same as HEAD (ragdoll
-      sinking below the floor line shows in HEAD too). Also: tear/front chill then fight, then back: platforms right.
-  - Finding (Low, not blocking): `brain.js actSleep` on a widget whose visible part is under ~57 px from a screen edge
-    (widget dragged almost off-screen, e.g. x = 1795): the goal x is clamped to `w - m - 3`, off the platform, he walks to
-    the platform edge, `fine()` fails, `bedtime` ends, and he re-chooses. He did not sleep there in 20 s, but wandered off.
-    Suggest: if `pl.x1 + 4 > g.w - m` or `pl.x2 - 4 < m`, use the floor.
-  - Left: regression pass numbers (petting, apps, ride acts in front over minutes), then verdict. Leaning Accepted.
+- **Review + QA (2026-11-30, QA): Accepted** (with the dev's `actSleep` fix, snapshot taken after "DS-20 fix ready").
+  - **Front layer** (in-page fake sheet with a hole ledge, forced to front; 480 samples before the fix, 360 after):
+    0 platforms other than floor and ledge; stood on floor and ledge only; 0 bad sleep spots. Forced naps at x 19–39 and
+    1814–1840: `bedtime` walk, then sleep at x 56–65 / 1795–1796 (floor) or on the ledge; 15 `bedtime` walks, 0 failed
+    (the `m + 3` goal works: a walk stops within 3 px).
+  - **Real tear** (Clock expanded 14 s, collapsed right after): he climbs through, front platforms = floor + ledge, a
+    nap forced at x 24 ended at x 59; back layer after the collapse.
+  - **Fight in front** (the case dev did not test; fake sheet, autopilot, 3 fights per tree, HEAD vs new): no widget platforms,
+    nobody on a widget, layer front during the fight, back afterwards with widgets restored. Also: chill in front, then a
+    fight starts and ends: platforms right at each step. Same as HEAD (the ragdoll sinking below the floor line shows in HEAD too).
+  - **Fix review** (`brain.js actSleep` `floorX()`, the off-screen test, `EDGE` in `actSit` and `actFish`): correct.
+    Re-ran my near-edge repro (Sysmon platform at 1799–2031, 1774–2006, −186–46, and the middle): right edge sleeps in
+    0–1 s, the middle on the widget at 1216, 1774–2006 on the widget at 1794. A short front regression and the 6-minute chill
+    pass are clean.
+  - **Residual (Low, optional, not blocking):** left edge, −186–46, with Mochi's nest below it (x 64–276): the floor goal x 76
+    is under the nest, so the jump (a 46 px hop) lands on the nest again and repeats until `bedtime` times out (12 s). Then
+    he sleeps on the nest at x 76 (13.5 s in that run; 30 s without sleep in another). `floorX()` only avoids the platform he
+    stands on. Same class as any jump down to a floor spot under another widget; a fix would pick a floor x not under any
+    widget platform, or a walk-off. Never off-screen, so the acceptance holds.
+- **Dev notes (2026-11-30, QA finding fixed):**
+  - **Repro (before the fix):** Mochi's widget moved to x 1791 (platform 1795–2007, screen 1854, margin 57.5), him
+    on it, `actSleep()` three times: he walked off the widget edge, then slept on the floor at 1742 and at 636, and
+    the third time not at all (he chose `chat` after `bedtime` ended).
+  - **Fix (`brain.js actSleep`):**
+    - a platform with no room inside the margins (`pl.x1 + 10 > g.w - m - 3 || pl.x2 - 10 < m + 3`) is replaced by
+      the floor (the same bounds as the goal clamp, so the goal is always on the platform);
+    - found while testing: a floor goal straight below the widget he stands on made him hop in place (the jump
+      lands back on the widget), so `bedtime` timed out. The new `floorX()` picks a floor spot beside the widget
+      (30 px past its on-screen side), within the margins. It is used whenever the target becomes the floor.
+  - **Verified** (isolated instance, widget moved with `moveTo`, 3 tries per position):
+
+    | widget platform | before | after |
+    |---|---|---|
+    | 1795–2007 (right edge) | slept 2 of 3, at 1742 / 636 | 3 of 3, floor x 1765–1794 |
+    | 1744–1956 | — | 3 of 3, on the widget at 1782–1796 |
+    | −146–66 (left edge) | — | 3 of 3, floor x 96 (hopped in place before `floorX`) |
+    | −96–116 | — | 3 of 3, on the widget at 58 |
+    | 604–816 (middle) | — | 3 of 3, on the widget at 710 |
+
+  - **Same pattern elsewhere (DS-21 code):**
+    - `freeSpot` path in `actSleep`: its result was already checked against the margins; its floor fallback now uses
+      `floorX()` too.
+    - `actSit` and `actFish` sat at the platform edge ± 6 px, but chill walks stop at `EDGE` (30 px), so a seat
+      between 20 and 30 px from the screen edge was 4–10 px off. Their checks now use `EDGE`. Checked on widgets at
+      −96–116 (sat and fished at 112), 1795–2007 (at 1799) and 604–816 (at 612).
+  - **Hunks:** DS-20 adds the off-screen line and `floorX()` in `actSleep` (and `x = pl === s.plat ? … : floorX()`).
+    DS-21's lines in `actSleep` are unchanged in kind: `roomy`, `&& roomy()`, and the widget block, which now ends in
+    `x = floorX()`. The `EDGE` imports in `brain.js` and `tricks.js` and the `actSit`/`actFish` checks are DS-21's.
+
+DS-20 fix ready
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session (tears)
   - 2026-11-26 · developer · Open · plan written; not started
   - 2026-11-29 · Dev · In Progress · code written, untested; paused (usage limits)
   - 2026-11-30 · Dev · In Review · front chill tested: 0 widget/app/object platforms, 0 front-off acts, 12 sleeps all ≥ 57 px from the edges; bedtime margin fix
+  - 2026-11-30 · Dev · In Review · QA finding fixed: no sleep spot on a widget dragged off-screen (floor instead), floor spot beside the widget, not under it; 15 of 15 tries slept
+  - 2026-11-30 · QA · Accepted · front chill 0 bad platforms/sleeps, fight in front OK, real tear OK; actSleep fix verified; Low residual: floor goal under another widget hops in place
 
 ## DS-21 · Apps clip at the screen edges and pile onto Mochi
-- **Type:** UX · **Severity:** Low · **Status:** In Review · **Reporter:** QA
+- **Type:** UX · **Severity:** Low · **Status:** Accepted · **Reporter:** QA
 - **Observation** (28 min of chill):
   - Apps often stop with their centre 13–22 px from the edge, half off-screen. In 2-second samples:
     Brushy 69×, Dev 21×, Calc 10×.
@@ -2420,42 +2465,63 @@ agents, coordinated by the WidgetSystem session (the PM).
   - **Hunks (DS-21), final:** `util.js`; `game.js` import line, the spots section after `platformUnderPoint`
     (`otherActors`, `takenOn`, `spotFree`, `freeSpot`), the `spawnFileCopy` clamp; `objects.js` import and settle
     clamp; `app.js` `EDGE` import and `chillThink` (move-along check, free-spot strolls); `stickman.js` `EDGE` import
-    and `walkTo`; `tricks.js actFish` (`sideOk`); `brain.js` `randomSpot`, `actSit`, and in `actSleep` the `roomy`
+    and `walkTo`; `tricks.js` `EDGE` import and `actFish` (`sideOk`); `brain.js` `EDGE` import, `randomSpot`, `actSit`, and in `actSleep` the `roomy`
     line, `&& roomy()` in `fine`, and the `if (pl.kind === 'widget' && !g.spotFree(...))` block (its
-    `x < m || x > g.w - m` test included).
-- **Review + QA (2026-11-30, in progress, paused; snapshot snap15; QA):**
-  - Verified:
-    - 28-min chill sims (840 × fastForward(2), roster paint/code/calculator/settings, hour 14), 3 runs per tree, same layout:
+    `x < m || x > g.w - m` test included; its `x = floorX()` needs DS-20's `floorX`).
+- **Review + QA (2026-11-30, QA): Accepted.** Snapshot: DeskSprite and WidgetSystem copies (the earlier snapshot was lost in
+  a reboot and rebuilt from the same code).
+  - **28-min chill sims** (840 × `fastForward(2)`, roster paint/code/calculator/settings, hour 14), 3 runs per tree:
 
-      | metric | HEAD (3 runs) | new (3 runs) |
-      |---|---|---|
-      | app centre < 22 px from an edge (~3 300 samples) | 56, 79, 95 | 0, 0, 0 |
-      | app centre < 30 px | 68, 79, 110 | 0, 0, 0 |
-      | file copy centre < 48 px | 0/135, 16/270, 26/180 | 6/289, 1/135, 4/270 |
-      | pairs on a widget top < 30 px | 60, 29, 53 | 40, 31, 30 |
-      | creature over Mochi | 331, 0, 0 | 4, 16, 8 |
-      | app walks started | 597, 520, 549 | 606, 563, 518 |
+    | metric | HEAD (3 runs) | new (3 runs) |
+    |---|---|---|
+    | app centre < 22 px from an edge (~3 300 samples) | 56, 79, 95 | 0, 0, 0 |
+    | app centre < 30 px | 68, 79, 110 | 0, 0, 0 |
+    | file copy centre < 48 px | 0/135, 16/270, 26/180 | 6/289, 1/135, 4/270 |
+    | creature over Mochi | 331, 0, 0 | 4, 16, 8 |
+    | pairs on a widget top < 30 px | 60, 29, 53 | 40, 31, 30 |
+    | app walks started | 597, 520, 549 | 606, 563, 518 |
 
-      My layout shows far fewer HEAD crowds than dev's; the pairs metric does not separate the trees here.
-    - Controlled crowd: all 4 apps + him dropped on Mochi's widget. HEAD (Mochi on its nest): they stay: 27 pairs in
-      70 samples, 70 samples over Mochi. New: they spread within ~10 s: 0-2 pairs, 0-2 over Mochi.
-    - File copies: spawn at x 5 / 20 / 1840 / 1850 lands at 60 / 60 / 1794 / 1794 and stays after a shove (HEAD: 57 / 42 / 1806 / 1796).
-    - `actFish` free-edge check (Mochi forced to each edge): picks the other edge 40/40, wanders when both edges are
-      taken, 40/40. (The pet widget's left edge is < 80 px, so the original rule always chose the right edge: unchanged.)
-    - Orange within 30 px of an edge while juggling (`tricks.js actJuggle` stops where he stands; the balls spread 25 px
-      each side, so they clip at x < ~25): 0-9 samples of ~700. Cosmetic, not worth a ticket; optional fix is a
-      walk to >= 40 px before juggling.
-  - Note (existing behavior, not a regression): `app.js chillThink` returns early while he sleeps, so an app that
-    Mochi walks under keeps overlapping until he wakes (25-70 s).
-  - Left: the `ds-awake` ABBA pair and the load-independent timing of `freeSpot`/`takenOn` per call × calls/s were NOT
-    run yet; no web-CPU verdict. Regression: petting and apps pass (no errors on both trees); the 6-minute natural chill
-    run was interrupted (my test used an invalid app kind earlier and threw on both trees: test error, not a product bug).
-    Then verdict.
+    In my layout HEAD crowds less than in dev's, so "pairs" does not separate the trees (they pass each other).
+  - **Controlled crowd** (all 4 apps + him dropped on Mochi's widget, Mochi on its nest): HEAD keeps them there (27 pairs
+    and 70 samples over Mochi in 70). New spreads them in ~10 s (0–2 and 0–2).
+  - **File copies:** spawn at x 5 / 20 / 1840 / 1850 lands at 60 / 60 / 1794 / 1794 and stays after a shove (HEAD: 57 / 42 / 1806 / 1796).
+  - **`actFish`** (Mochi forced to each edge, 40 tries each): other edge 40/40; both taken: wander 40/40. The pet widget's
+    left edge is under 80 px, so the original rule picks the right edge anyway (unchanged).
+  - **Perf, `ds-awake` ABBA** (HEAD, new, new, HEAD; 12 cycles each; background 0.8–1.2 cores, not busy; load average 0.6–2.1;
+    the first HEAD run shared the machine with a 17 % instance):
+
+    | run | web A % | web A−B % | python A % | compositor A−B % | iGPU busy A−B % | host draws/s | DS paints/s | callbacks/s |
+    |---|---|---|---|---|---|---|---|---|
+    | HEAD #1 | 10.5 ±2.0 | 9.5 ±2.0 | 7.8 | 11.7 ±3.5 | 12.7 | 10.3 | 8.4 | 31.2 |
+    | new #1 | 9.6 ±1.2 | 8.3 ±1.3 | 7.9 | 9.8 ±1.9 | 10.5 | 10.6 | 8.6 | 35.4 |
+    | new #2 | 9.3 ±1.7 | 8.2 ±1.7 | 6.9 | 8.3 ±1.6 | 7.5 | 9.4 | 7.8 | 35.3 |
+    | HEAD #2 | 9.5 ±1.5 | 8.5 ±1.5 | 6.8 | 8.1 ±1.5 | 7.2 | 9.0 | 7.7 | 31.3 |
+
+    New is not higher than HEAD (web A−B 8.2–8.3 vs 8.5–9.5); paints and host draws are the same. The dev's +1 point
+    was noise. The +4 callbacks/s are DS-19's 250 ms poll.
+  - **Load-independent cost** (in page, 4 apps on one widget; µs per call, 3 rounds, then call counts over a 28-min sim):
+
+    | call | µs per call | calls/s | µs per second |
+    |---|---|---|---|
+    | `otherActors` cached / cold (host `actors()`) | 0.16–0.2 / 2.1–2.8 | 1.35 (mostly cached, 1 s cache) | ≤ 1 |
+    | `takenOn` (5 on a widget) | 0.18–0.32 | 1.35 | 0.4 |
+    | `spotFree` | 0.24–0.30 | 0.97 | 0.3 |
+    | `freeSpot` crowded / on the 1 800 px floor | 1.0–1.4 / 6.2–6.3 | 0.38 | ≤ 2.4 |
+
+    Total under 5 µs of CPU per second (≈ 0.0005 % of a core).
+  - **Regression** (6 min of natural chill, petting on floor and widget, summon an app, knock, ride; no errors; HEAD and
+    new alike): clean. Fight in front and tear: see DS-20.
+  - **Remaining edge, Orange within 30 px of an edge while juggling** (`tricks.js actJuggle` juggles where he lands; balls
+    spread 25 px each side, so they clip at x < ~25): 0–9 of ~700 samples. Cosmetic; does not matter. Optional: walk to
+    ≥ 40 px first.
+  - **Note (existing behavior):** `app.js chillThink` returns early while he sleeps, so an app Mochi walks under keeps
+    overlapping until he wakes (25–70 s).
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session
   - 2026-11-26 · developer · Open · plan written; not started
   - 2026-11-29 · Dev · In Progress · code written, untested; paused (usage limits)
   - 2026-11-30 · Dev · In Review · 28-min chill sim: apps < 22 px from an edge 0 (HEAD 71–82), pairs on a widget top 20 (HEAD 436–531), overlaps with Mochi 35–42 (HEAD 526–613); actFish fix; ds-awake paints same within noise
+  - 2026-11-30 · QA · Accepted · apps < 22 px from an edge 0 (HEAD 56–95); crowd on Mochi spreads in ~10 s; ds-awake ABBA: web A−B 8.2–8.3 vs HEAD 8.5–9.5, no cost; spot calls < 5 µs/s
 
 ## DS-22 · Idea: let tears linger, so the hole is part of the show
 - **Type:** Feature · **Severity:** Low · **Status:** Open · **Reporter:** QA
