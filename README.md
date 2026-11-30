@@ -173,3 +173,8 @@ allies, and each followed by 60 s of cleanup) and puts the results in `benchResu
 stats and apps are restored afterwards. `duels(kinds, level, trials)` does the same for single
 apps (`duelResults`). Results vary a lot from run to run: compare 100+ fights per setting. Host timers (ticket expiry, fsck)
 keep real time, so judge crack cleanup in a real-time fight.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled WidgetSystem copy in `solo/` is MIT too; its fonts
+(`solo/themes/night-cron/fonts/`) are under the SIL Open Font License, with their licence texts next to them.
