@@ -12,7 +12,7 @@ becomes an arena. You draw weapons, throw him around, drop bombs and call lightn
 steals your drawings, draws his own swords, fires energy blasts at your cursor, cracks the
 "screen", possesses your apps and buries you in fake error dialogs.
 
-![He tears through a full-screen widget, and fsck patches the hole](https://raw.githubusercontent.com/NGdev2/WidgetSystem/main/docs/media/tear-and-repair.gif)
+![He tears through a full-screen widget, and fsck patches the hole](https://raw.githubusercontent.com/NGdev2/WidgetSystem/main/docs/media/hero.gif)
 
 ## Nothing real is ever touched
 
