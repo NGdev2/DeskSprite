@@ -2523,39 +2523,55 @@ DS-20 fix ready
   - 2026-11-30 · Dev · In Review · 28-min chill sim: apps < 22 px from an edge 0 (HEAD 71–82), pairs on a widget top 20 (HEAD 436–531), overlaps with Mochi 35–42 (HEAD 526–613); actFish fix; ds-awake paints same within noise
   - 2026-11-30 · QA · Accepted · apps < 22 px from an edge 0 (HEAD 56–95); crowd on Mochi spreads in ~10 s; ds-awake ABBA: web A−B 8.2–8.3 vs HEAD 8.5–9.5, no cost; spot calls < 5 µs/s
 
-## DS-22 · Idea: let tears linger, so the hole is part of the show
-- **Type:** Feature · **Severity:** Low · **Status:** Open · **Reporter:** QA
-- **Pitch:**
-  - A tear lasts about 10 s: fsck's default repair delay is 8 s, and fsck claims the ticket at once. So "sit in
-    the hole" rarely happens, and the tear is barely seen.
-  - After tearing in, he could sit in the hole and peek out, wave or dangle his legs for 5–8 s before fsck shows
-    up, maybe with a line to fsck ("Just a minute!").
-- **Acceptance:** in a tear, the hole and his reaction are visible for at least ~6 s before the repair starts.
-- **Dev notes (proposal not written yet):** read. The proposal is the next step: likely a `busy`/"occupied"
-  window on the tear ticket for 6–8 s after he climbs through (fsck already waits on `busy`), with a sit/peek/wave
-  routine and a line to fsck. Write it in this ticket; don't build it.
+## DS-22 · Tears linger and become a show: he guards his hole, and can freeze fsck
+- **Type:** Feature · **Severity:** Medium · **Status:** Open (planned, user approved 2026-12-01) · **Reporter:** QA, extended by the user
+- **Today:** a tear lasts about 10 s. fsck's repair delay is 8 s and it claims the ticket at once, then "reboots"
+  (CRT off, teleport, CRT on) next to the hole. The hole is barely seen and "sit in the hole" rarely happens.
+- **What the user wants (2026-12-01):**
+  - **Not always, not immediately.** A tear sometimes stays open for a while (varied: often ~10–20 s, sometimes
+    up to about a minute, still within the host's 90 s TTL and its safety rules) so the hole is part of the show.
+  - **He enjoys his hole:** after tearing in he sits in it, peeks out, waves, dangles his legs, maybe naps in the
+    window seat, with a line or two ("Just a minute!").
+  - **He defends it.** When fsck comes to repair, Orange sometimes stops it: an **ice freeze attack** (a quick
+    frost blast; fsck turns blue, iced over, a `T` (stopped) state, shivering log lines) for a few seconds, then
+    fsck thaws and gets back to work, grumpy. Sometimes it's a different defence (shoo it away, stand in the hole,
+    argue). Not every time, and never so often that the tear outlives the TTL.
+  - fsck should **walk and jump to the hole elegantly** instead of always teleporting: see WS-40.
+- **Split:**
+  - DeskSprite (this ticket): the linger/defend routines, the freeze effect drawn by Orange, lines, odds and caps.
+  - WS-39: a host API so one widget's creature can act on another's (`freeze` is the first poke).
+  - WS-40: fsck side: varied repair timing, walking and spring-jump travel, a frozen state it shows when poked.
+- **Acceptance:**
+  - Over 10 forced tears: at least 6 show the hole and his reaction for 6 s+ before the repair starts; the open
+    time varies; none outlives the 90 s TTL.
+  - At least 2 of 10 repairs are interrupted by a defence, at least one of them the freeze; fsck visibly freezes,
+    thaws and finishes the repair. No defence happens twice in a row.
+  - No extra cost while nothing happens; perf of a tear scene within noise of today's (measure it).
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session idea
   - 2026-11-26 · developer · Open · read; proposal still to write
+  - 2026-12-01 · PM · Open · user approved and extended: varied lingering, Orange defends the hole (freeze fsck), fsck walks/jumps (WS-39, WS-40)
 
-## DS-23 · Idea: Orange, Mochi and fsck don't notice each other
-- **Type:** Feature · **Severity:** Low · **Status:** Open · **Reporter:** QA
+## DS-23 · Orange, Mochi and fsck notice each other
+- **Type:** Feature · **Severity:** Medium · **Status:** Open (planned, user: "very need", 2026-12-01) · **Reporter:** QA
 - **Observation:**
   - DeskSprite's overlays are created without `actor: {role, name, kind}`, so `ctx.desktop.actors()` shows only
     Mochi and fsck. Orange is invisible to them.
   - DeskSprite never looks at their actors either.
   - In a 5-minute chill sample Orange sat or played within 80 px of Mochi 29 times (mostly sitting on Mochi's
     widget) with no reaction on either side. Mochi was idle and fsck asleep the whole time.
-  - The user wants them interacting with him.
-- **Pitch:**
+- **Plan:**
   - Register Orange as an actor (role `creature`, his state as `state`).
-  - On Orange's side: he greets or pets Mochi, plays tag with it, waves at fsck when it wakes, and teases it when
-    it repairs his tear ("you missed a spot").
-  - On the host side (a WS ticket if wanted): Mochi reacts to him like it does to fsck.
+  - Orange's side: he greets or pets Mochi, plays tag or catch with it, shares a cookie, waves at fsck when it
+    wakes, teases it when it repairs his tear ("you missed a spot"), rides along while fsck rolls.
+  - Mochi and fsck react back (WS side, through WS-39 pokes and the actor list): Mochi follows or flees him, purrs
+    when petted; fsck logs him ("PID orange: suspicious"), scans him on patrol.
+  - Rare and paint-cheap: event-driven, no polling loops faster than today's, no new idle cost.
 - **Acceptance:** in 15 minutes of chill with Mochi and fsck on screen, at least a few visible two-way moments
-  (a bubble from each side, or a shared action), and no one standing on top of another.
+  (a bubble from each side, or a shared action), and no one standing on top of another. Idle cost within noise.
 - **History:**
   - 2026-11-26 · QA · Open · from the Mochi/fsck interaction run
+  - 2026-12-01 · PM · Open · user wants it soon; planned after DS-22 (shares WS-39)
 
 ## DS-24 · Break reminders: after ~90 min of work Orange climbs onto the app you're using and asks for a break
 - **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM)
