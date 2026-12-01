@@ -2767,7 +2767,7 @@ DS-20 fix ready
       sets `moonwalk` before `start()`, and the replaced act's `end` clears it, so the second one isn't a moonwalk.
 
 ## DS-28 · Follow-ups from the DS-27 review
-- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** Reviewer (DS-27, 2026-11-30)
+- **Type:** Bug · **Severity:** Low · **Status:** Accepted · **Reporter:** Reviewer (DS-27, 2026-11-30)
 - **Items:**
   1. `game.js callHome()` ends the act but doesn't call `cancelAction()` (unlike `startFight` and the trick message):
      during the 0.8 s sketch of skate/plane, `tricks.js sketchProp`'s `onDone` still fires. Repro: force `actSkate`,
@@ -2777,6 +2777,85 @@ DS-20 fix ready
   3. Interrupted acts now pay their `end` rewards (meditate +6, skate +12, juggle +8, exercise +6 fun); pay them only on
      a natural end?
   4. Theory: an `end` that calls `start()` would be overwritten by the outer `start()` (no such act today).
+- **Dev notes (2026-12-01): all 4 fixed; tested; In Review.**
+  - **Fixes:**
+    1. `game.js:639` `callHome()` calls `stick.cancelAction()` before `endAct('interrupt')`. Cancelling first drops a
+       pending `onDone` (the skate/plane sketch), and a sleeper still gets its wake stretch from sleep's `end`.
+    2. `tricks.js:61` sneeze's `end` only speaks when `!why` (as moonwalk and sleep do).
+    3. Rewards only on a natural end (`!why`; a timeout counts as natural): meditate +6 fun (`tricks.js:30`), skate +12
+       (`tricks.js:109`), juggle +8 (`tricks.js:158`), exercise +6 fun and -3 energy (`brain.js:458`; the energy cost
+       goes with the reward, so an interrupted pushup costs nothing, as before DS-27). I checked every other `end`:
+       only cleanup (stop, cancel own pose, `sitting`, `alpha`, `plane`, `busy`) and sleep's `napAt` (a cooldown, left
+       as is; its line was already `!why`). No other rewards or lines.
+    4. `brain.js:197` `start()`: `while (this.act) this.endAct('replaced')`. If an old act's `end` starts an act, that
+       act is ended too (its `end` runs once) before the caller's act is set, so nothing leaks and the caller's act wins.
+       Comment at `brain.js:204` states the reward rule. No per-frame cost: `start()` runs once per act.
+  - **Repro, HEAD → fixed** (isolated instance, real `Brain`/`Stickman`, fast forward):
+
+    | item | HEAD | fixed |
+    |---|---|---|
+    | 1. skate forced, `callHome()` 0.2 s later (brain thinking held off), +1 s / +6 s | act null, pose `skate` held at 1 s and 6 s, hover 0.9, goal is the skate goal, not home | act null, no pose, hover 0, goal = home |
+    | 1. burst: skate/plane via the trick message, `callHome()` 0-1.2 s later, 100 runs, frame by frame for 1 s | 15 skate poses without the act, 16 hover (of 31 skate calls in the sketch phase) | 0 / 0 (34 in the sketch phase), 0 stray goals |
+    | 2. sneeze interrupted (`callHome` / `endAct('interrupt')`), 40 runs | 15 lines | 0 lines; natural: 7 lines in 20 (unchanged) |
+    | 3. interrupted 6x each (callHome / interrupt) | meditate +6, skate +12, juggle +8, pushup/dance +6 every time | +0 every time; natural end still +6/+12/+8/+6 |
+    | 4. an `end` that calls `start()`, then `start('outerNew')` | inner act's `end` never runs (lost) | inner `end` runs once, `outerNew` kept |
+
+    - Sleeper + `callHome()` (fixed): one `end`, `napAt` set, stretch plays, only "Coming home!", walks home.
+  - **Soak** (2 400 s chill in fast forward per tree, random interrupts every 3-12 s: call home, trick message, fight +
+    truce, grab/throw via `hit.down/move/up`, click, knock; leaks checked before every frame, i.e. before the backstop):
+    - HEAD: 190 interrupts, 256 acts; 0 double ends, 0 leak frames (moonwalk, speedMul, held pose with no act, aura,
+      alpha, sitting), 0 stray walk goals; **27 rewards paid on an interrupt**. (The random soak rarely hits the 0.8 s
+      sketch window; the burst above is the targeted test.)
+    - Fixed: 312 interrupts, 388 acts; 0 double ends, 0 leak frames, 0 stray walk goals (a `walkTo` with no act from
+      anything but an act's setup or `callHome`), 0 rewards on an interrupt, 0 errors. Acts "not ended": 4, all fight
+      moves (`throw`, `smash`), which hand their act to `runAct()` by design (HEAD: 1, `throw`).
+  - **Perf:** no per-frame code changed (`callHome`, `start()` and the `end`s run once per event or act), so no A/B.
+  - `node --check` on the 3 files; there are no unit tests in the repo.
+  - **Not in scope, found while testing:** the trick message with an act that takes an argument (my first soak picked
+    from all `act*` names, e.g. ball, chat, files, summon, prank; which one threw was not narrowed down) throws in
+    `util.js:10` (`pick` of undefined), because the message calls the act with no argument. Pre-existing; maybe a ticket.
+- **Review + QA (2026-12-01, QA): Accepted.** Snapshot `scratchpad/snap1` (identical to the live diff), isolated instance (port 47871) plus a HEAD copy on 47872 for comparison.
+  - **Code review (no High or Medium):**
+    - `callHome`: `cancelAction()` before `endAct('interrupt')` is the right order. Cancelling first drops the pending `onDone` of a skate/plane sketch; the sleep `end` checks `s.action?.name === 'sleep'` itself, then plays the stretch (`!s.disabled`), so the wake stretch survives (confirmed live: sleeper + `callHome` shows pose `stretch`, `napAt` set, only "Coming home!" said). `callHome` returns early when there is no `mine` platform, i.e. before either call; same as HEAD.
+    - Sneeze `end` and the four rewards: every end that pays is gated on `!why`. The only paths that call `endAct()` without a reason are the chill loop's natural end (`done` or `a.t > max`, a timeout counts as natural) and nothing else; every interrupt site passes `'interrupt'`, `'replaced'` or `'woken'`. Exercise's -3 energy goes with the +6 fun, so an interrupted pushup/dance is free (as before DS-27).
+    - `while (this.act) this.endAct('replaced')`: `endAct` nulls `this.act` before running `end`, so each iteration ends exactly one act; the loop only runs again if an `end` starts a new act, and that act is a fresh object, so it terminates unless an `end` always starts another act. None does (checked all `end`s). Instrumented in the soak: 386 `start()` calls, 0 with more than one `endAct`.
+    - No `end` is called by anything else (Lab and `dev/` do not call `act.end`).
+    - **Low:** the `while` has no bound; a future `end` that restarts its own act would hang the page. A `for (let i = 0; this.act && i < 4; i++)` (or a single extra pass) would make that a no-op instead of a freeze.
+    - **Low:** a rewarding act that is replaced by a chained act instead of ending (none chains today) would lose its reward; fine, but worth knowing when someone adds a chain.
+  - **Acceptance, HEAD -> fixed** (my own script `qa28/t1.js`, real `Brain`/`Stickman`, fast forward, widget placed so there is a `mine` platform):
+    - skate, `callHome()` 0.2 s later (2 runs; plane 2 runs): HEAD skate: act null, pose `skate` held after 1 s and 6 s, hover 0.94, goal x 1824 (the skate goal) not home; fixed: act null, no pose, hover 0, goal x 835 = home, in all 4. Plane showed no stray state on either tree.
+    - Sleeper + `callHome`: one end, `napAt` set, stretch plays, no wake line.
+    - Sneeze interrupted (callHome, `endAct('interrupt')`, trick message; 60 runs): HEAD 24 lines, fixed **0**. Natural end (80 runs): HEAD 40, fixed 34 (about 50 % x the say cooldown, unchanged).
+    - Rewards, interrupted via callHome / interrupt / trick message (3 each, meditate, skate, juggle, pushup-or-dance): HEAD +6 / +12 / +8 / +6 fun (+ -3 energy for exercise) every time; fixed **+0 / +0** every time. Natural end, fixed: meditate +5.7, skate +11.9, juggle +7.9, exercise +5.9 fun and -3.1 energy (minus drift), same as HEAD.
+  - **Soak** (my own `qa28/soak2.js`, 2 400 s of chill in fast forward, an interrupt every 1-11 s, 8 kinds: callHome x55, trick message x62, fight + truce x34, grab x26, throw x28, click x26, knock x24, `endAct` x30; leaks checked before every frame): 386 acts started, 334 ended (142 natural, 192 interrupted); **0 double ends, 0 errors** (script and game log), 0 rewards paid on an interrupt (9 on natural ends), 0 stray walk goals, 0 leaked moonwalk/speedMul/held pose/skate pose/aura/alpha/sitting/plane. The 52 acts "not ended" are all fight moves (`throw`, `smash`), which hand their act to `runAct()` by design. (A `hover > 1` check counted 779 frames: that is the 0.5 s decay after skate/meditate ends, about 30 frames each for 26 acts; hover is 0 within 1 s in every targeted run.) Note for the next tester: the first fight on a fresh instance holds on the help overlay (`g.arena.toggleHelp(false)`), which stalls a soak that does not close it.
+  - **Real time:** about 2 min of chill on the snapshot, polled every 5 s (26 samples): follow, juggle, handstand, chat, wander, sit, parkour, idle, complain; moonwalk off, speedMul 1, no hover, alpha 1 throughout; no errors in the log; screenshot normal.
+  - Perf: no per-frame code changed; no A/B (agreed with the dev notes).
+  - Filed from this session: **DS-29** (trick message with an act that needs an argument).
+- **History:**
+  - 2026-12-01 · Dev · In Review · all 4 items fixed (callHome cancels the pending action, sneeze quiet on interrupt, rewards only on a natural end, start() ends an act an end started); see Dev notes
+  - 2026-12-01 · Reviewer · Ready for QA · no High/Medium findings; 2 Low (see Review + QA notes)
+  - 2026-12-01 · QA · Accepted · callHome repro, sneeze, rewards and a 2 400 s soak verified on the snapshot; DS-29 filed for the trick-message throw
+
+## DS-29 · The `trick` message throws or wedges the brain for acts that need an argument
+- **Type:** Bug · **Severity:** Low (dev/test message only; nothing in the game sends it) · **Status:** Open · **Reporter:** QA (found by the DS-28 dev, reproduced 2026-12-01)
+- **Steps:** on an isolated instance in chill, on the ground, send `widgetctl send desksprite '{"cmd":"trick","name":"<act>"}'` (`game.js` `onMessage`: `this.brain['act' + Name]` is called with no argument). Tried every `brain.act*` name (29), each for 2 s of frames:
+
+  | name | what happens |
+  |---|---|
+  | `files` | throws at once in `onMessage`: `util.js:10` `pick(files)` with `files` undefined (`TypeError: undefined is not an object (evaluating 'arr.length')`); no act starts |
+  | `eat` | no throw at the call; **every frame after** throws `cookie.dead` of undefined (`brain.js` `actEat` update), about 28 log lines per second. The act never ends by itself: the throw comes before the `max` check in `chill()`, so it stays until something else interrupts him (drag, fight, `callHome`, another trick). |
+  | `ball` | same as `eat` with `ball.dead` (`actBall`) |
+  | `chat` | returns quietly (`if (!app) return`), no act |
+  | every other name (idle, wander, sit, sleep, doodle, exercise, parkour, summon, prank, followCursor, complain, challenge, meditate, handstand, sneeze, skate, juggle, fish, portal, moonwalk, plane, ride, tearIn, sitInHole, returnBack) | no error |
+
+  The same on HEAD (the code is untouched by DS-27/28).
+- **Acceptance:**
+  - the trick message never throws and never leaves an act that throws every frame: names whose act needs an argument (`eat`, `ball`, `files`, `chat`) are either refused (a whitelist or arity check in `onMessage`) or given a real argument (a spawned cookie, ball, file copy, app);
+  - `{"cmd":"trick","name":"eat"}` and `"files"` leave the log clean and the brain able to choose normally;
+  - optionally: `chill()` ends an act whose `update` throws (try/catch around `update`, treat as done) so one bad act can't wedge the brain;
+  - no change for the 25 names that work; no per-frame cost.
+- **History:**
+  - 2026-12-01 · QA · Open · filed from DS-28; which names throw was narrowed down (`files` throws, `eat`/`ball` wedge)
 
 ## QA resume notes (2026-11-26)
 - **Exploratory session, done:**

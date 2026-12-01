@@ -636,6 +636,7 @@ export class Game {
     this.wake();
     const pl = this.platforms.find((p) => p.mine);
     if (!pl) return;
+    this.stick.cancelAction();   // first, so a pending onDone (a trick's sketch) can't fire (DS-28); a sleeper's stretch still plays
     this.brain.endAct('interrupt');
     this.stick.walkTo((pl.x1 + pl.x2) / 2, pl, true);
     this.say(this.stick, 'Coming home!');

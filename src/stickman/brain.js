@@ -194,13 +194,14 @@ export class Brain {
   // cancelled (DS-27). start() ends the running act and endAct() cancels it; only the fight moves hand their act
   // (which has no end) straight to runAct().
   start(name, update, opts = {}) {
-    this.endAct('replaced');
+    for (let i = 0; this.act && i < 8; i++) this.endAct('replaced');   // an end that started an act (none does): end that one too, bounded (DS-28)
     this.act = { name, t: 0, update, ...opts };
     return this.act;
   }
 
   // reason: undefined when the act finished on its own, else 'replaced', 'interrupt', 'woken'…
   // The act is detached before its end runs, so an end that starts a new act keeps it.
+  // Rewards and lines in an end only come with a natural end (!reason) (DS-28).
   endAct(reason) {
     const a = this.act;
     if (!a) return;
@@ -454,7 +455,7 @@ export class Brain {
       this.start(kind, (dt, a) => {
         if (kind === 'dance' && chance(dt * 2)) this.g.fx.notes(s.head.x, s.head.y - 10);
         return a.t > dur;
-      }, { max: 10, end: () => { if (s.action?.name === kind) s.cancelAction(); N.fun = clamp(N.fun + 6, 0, 100); N.energy -= 3; } });
+      }, { max: 10, end: (why) => { if (s.action?.name === kind) s.cancelAction(); if (!why) { N.fun = clamp(N.fun + 6, 0, 100); N.energy -= 3; } } });
     }
   }
 

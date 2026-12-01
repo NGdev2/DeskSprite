@@ -27,7 +27,7 @@ const tricks = {
       if (a.t > 2) s.aura = 'rgba(140, 200, 255, 0.9)';
       if (chance(dt * 2)) g.fx.burst(s.center.x + rand(-30, 30), s.y - rand(0, 40), { count: 1, color: '#bde0fe', type: 'spark', speed: 20, life: 1.2, size: 2.5, gravity: -40 });
       return a.t > dur || s.action?.name !== 'meditate';
-    }, { max: 20, end: () => { s.aura = null; if (s.action?.name === 'meditate') s.cancelAction(); g.stats.fun = clamp(g.stats.fun + 6, 0, 100); } });
+    }, { max: 20, end: (why) => { s.aura = null; if (s.action?.name === 'meditate') s.cancelAction(); if (!why) g.stats.fun = clamp(g.stats.fun + 6, 0, 100); } });
   },
 
   actHandstand() {
@@ -58,7 +58,7 @@ const tricks = {
         }
       },
     });
-    this.start('sneeze', () => !s.busy, { max: 3, end: () => { if (chance(0.5)) this.say(pick(['Excuse me.', 'Dusty in here.', 'Someone clean this screen!'])); } });
+    this.start('sneeze', () => !s.busy, { max: 3, end: (why) => { if (!why && chance(0.5)) this.say(pick(['Excuse me.', 'Dusty in here.', 'Someone clean this screen!'])); } });
   },
 
   actSkate() {
@@ -106,7 +106,7 @@ const tricks = {
       return false;
     }, {
       max: 25,
-      end: () => { s.speedMul = 1; s.hover = 0; if (s.action?.name === 'skate') s.cancelAction(); g.stats.fun = clamp(g.stats.fun + 12, 0, 100); },
+      end: (why) => { s.speedMul = 1; s.hover = 0; if (s.action?.name === 'skate') s.cancelAction(); if (!why) g.stats.fun = clamp(g.stats.fun + 12, 0, 100); },
       draw: (gx) => {
         if (st.phase !== 'ride' && st.phase !== 'flip') return;
         const J = s.J; if (!J) return;
@@ -155,7 +155,7 @@ const tricks = {
       return a.t > dur;
     }, {
       max: 12,
-      end: () => { if (s.action?.name === 'juggle') s.cancelAction(); g.stats.fun = clamp(g.stats.fun + 8, 0, 100); },
+      end: (why) => { if (s.action?.name === 'juggle') s.cancelAction(); if (!why) g.stats.fun = clamp(g.stats.fun + 8, 0, 100); },
       draw: (gx) => {
         if (!s.J || s.action?.name !== 'juggle') return;
         for (let i = 0; i < 3; i++) {
