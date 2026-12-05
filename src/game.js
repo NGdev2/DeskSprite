@@ -15,7 +15,7 @@ import { platformUnder } from './world/physics.js';
 import { Arena } from './ui/arena.js';
 import { Hitboxes } from './ui/hitboxes.js';
 import { Cleanup } from './world/cleanup.js';
-import { clamp, rand, pick, chance, dist, TAU, EDGE, FILE_EDGE } from './util.js';
+import { clamp, rand, pick, chance, weighted, dist, TAU, EDGE, FILE_EDGE } from './util.js';
 
 // Repaint rate in chill while something moves (fights run at 60). The host recomposites the whole
 // screen on every change, so this is the main cost of an awake stickman: measured (DS-11) about
@@ -68,6 +68,9 @@ export class Game {
     this.sheetSince = 0;
     this.frontSince = 0;
     this.myTears = new Set();
+    this.tearClaims = new Map();   // DS-22: his tear -> the instance that claimed it (fsck on its way)
+    this.tearRepairing = null;     // his tear being patched right now
+    this.defence = { last: null, lastDefended: false, log: [] };
     this.scraps = [];
     this.cleanup = new Cleanup(this);
     this.fightLevel = null;     // a test fight can override his level without changing his stats
@@ -375,6 +378,12 @@ export class Game {
     if (t.kind === 'tear') {
       this.sheet = this.ctx.desktop.sheet?.() || this.sheet;
       this.rebuildPlatforms();
+      if (this.myTears.has(t.id)) {
+        if (type === 'claim' && t.claimedBy && t.claimedBy !== this.ctx.id) this.tearClaims.set(t.id, t.claimedBy);
+        else if (type === 'release') this.tearClaims.delete(t.id);
+        else if (type === 'progress') this.tearRepairing = t.id;
+        else if (type === 'resolve' || type === 'expire') { this.tearClaims.delete(t.id); if (this.tearRepairing === t.id) this.tearRepairing = null; }
+      }
       if ((type === 'resolve' || type === 'expire') && this.myTears.delete(t.id)) {
         this.lastSealed = performance.now();
         if (type === 'resolve' && t.by !== this.ctx.id && Math.random() < 0.6) this.say(this.stick, pick(['Aww, my door!', 'Hey, I was using that!', 'Fine, fsck. FINE.']));
@@ -407,6 +416,43 @@ export class Game {
   }
   widgetPlatforms() { return this.platforms.filter((p) => p.kind === 'widget' && p.x2 - p.x1 > 40); }
   platformUnderPoint(x, y) { return platformUnder(this.platforms, clamp(x, 1, this.w - 1), y, 0) || this.floor; }
+
+  // ---------------------------------------------------------------- his hole and fsck (DS-22)
+  myTear(id) { return this.sheet?.tears?.find((t) => t.id === id) || null; }
+  // Every creature on screen, both layers, read at most 4 times a second (only while an act asks).
+  allActors() {
+    const now = performance.now();
+    if (!this.actorsAll || now - this.actorsAll.t > 250) {
+      let list = [];
+      try { list = (this.ctx.desktop.actors?.() || []).filter((a) => a.instance !== this.ctx.id && a.rect); } catch { /* older host */ }
+      this.actorsAll = { t: now, list };
+    }
+    return this.actorsAll.list;
+  }
+  fsckActor() { return this.allActors().find((a) => a.role === 'repair') || null; }
+  // fsck has arrived at the hole: in front, awake, within 260 px of it for half a second.
+  fsckNear(t) {
+    const f = this.fsckActor();
+    const near = f && f.layer === 'front' && f.state !== 'sleep' && dist(f.rect.x + f.rect.w / 2, f.rect.y + f.rect.h / 2, t.x, t.y) < 260;
+    if (!near) { this.fsckNearT = 0; return null; }
+    this.fsckNearT = this.fsckNearT || this.t;
+    return this.t - this.fsckNearT >= 0.5 ? f : null;
+  }
+  // Does he defend this repair, and how? 0.8 after an undefended repair, so about 45 % of repairs overall; never two
+  // defended repairs in a row, never the same defence twice in a row, no arguing with Talks off, never for an urgent
+  // tear (the user hovered it) or one older than 52 s (the repair must end inside the TTL).
+  chooseDefence(t) {
+    const d = this.defence, age = (Date.now() - (t.born || Date.now())) / 1000;
+    let kind = null;
+    if (this.mode === 'chill' && t.sev !== 3 && age <= 52 && this.ctx.desktop.poke && !d.lastDefended && chance(0.8)) {
+      kind = weighted([{ k: 'freeze', w: 0.5 }, { k: 'shoo', w: 0.25 }, { k: 'argue', w: 0.25 }].filter((o) => o.k !== d.last && (o.k !== 'argue' || this.settings.talk))).k;
+    }
+    if (!kind) d.lastDefended = false;
+    d.log.push({ tear: t.id, kind, age: Math.round(age) });
+    if (d.log.length > 40) d.log.shift();
+    return kind;
+  }
+  noteDefence(kind) { this.defence.last = kind; this.defence.lastDefended = true; }
 
   // ---------------------------------------------------------------- spots (DS-21)
   // Other widgets' creatures (Mochi, fsck) as the host sees them, read at most once a second.
@@ -1256,6 +1302,7 @@ export class Game {
     const fx = this.fx;
     if (fx.parts.length || fx.bolts.length || fx.beams.length || fx.rings.length || fx.texts.length || fx.shakeAmp || fx.flashA || fx.glitchT ||
         this.projectiles.length || this.sketches.length || fx.cracks.some((c) => c.healing)) sig += '|fx' + Math.round(this.t * 60);
+    if (this.brain.act?.anim) sig += '|a' + Math.round(this.t * 30);   // an act drawing its own effect (DS-22's frost)
     return sig + '|' + fx.cracks.length + '|' + this.stick.layer + this.scraps.length;
   }
 

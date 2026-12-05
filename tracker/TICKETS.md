@@ -2524,7 +2524,7 @@ DS-20 fix ready
   - 2026-11-30 · QA · Accepted · apps < 22 px from an edge 0 (HEAD 56–95); crowd on Mochi spreads in ~10 s; ds-awake ABBA: web A−B 8.2–8.3 vs HEAD 8.5–9.5, no cost; spot calls < 5 µs/s
 
 ## DS-22 · Tears linger and become a show: he guards his hole, and can freeze fsck
-- **Type:** Feature · **Severity:** Medium · **Status:** Open (planned, user approved 2026-12-01) · **Reporter:** QA, extended by the user
+- **Type:** Feature · **Severity:** Medium · **Status:** Accepted · **Reporter:** QA, extended by the user
 - **Today:** a tear lasts about 10 s. fsck's repair delay is 8 s and it claims the ticket at once, then "reboots"
   (CRT off, teleport, CRT on) next to the hole. The hole is barely seen and "sit in the hole" rarely happens.
 - **What the user wants (2026-12-01):**
@@ -2547,10 +2547,182 @@ DS-20 fix ready
   - At least 2 of 10 repairs are interrupted by a defence, at least one of them the freeze; fsck visibly freezes,
     thaws and finishes the repair. No defence happens twice in a row.
   - No extra cost while nothing happens; perf of a tear scene within noise of today's (measure it).
+- **Design:** see WS-39 "Design" in the WidgetSystem tracker (API, odds and caps, paint budget for WS-39/40, DS-22/23).
+- **Progress note (2026-12-03, Dev; superseded by the Dev notes below):** run and mostly verified; studio visuals of shoo, the perf A/B of a tear
+  scene and Dev notes are left. Paused because the user is shutting the PC down. Nothing is committed.
+  - **Done, DeskSprite** (`src/game.js`, `src/stickman/layers.js`, both load (`node --check` passes), no errors in the
+    instance log):
+    - As in the 2026-12-02 note: `actHoleShow` (18–55 s of beats: sit, wave, peek, a nap at most once), the notice when
+      fsck claims ("Uh oh."), `chooseDefence` (45 %, never two defended repairs in a row, never the same kind twice, none
+      for urgent tears or tears older than 52 s), `actDefend` (freeze with a wind-up, frost beam and a `freeze` poke of
+      4–6 s; shoo; argue), `actGiveWay`, and the repaint signature while an act draws (`act.anim`).
+    - **New 2026-12-03:** the exchange lines with fsck (the notice, defence lines, give-way) are `important`, so the
+      chill talk budget can't drop them (it dropped every defence line in the first clip). `actReturnBack(quiet)`: after
+      a defence he goes back without a line, so the defence's last line stays readable.
+  - **Done, WidgetSystem fsck** (`widgets/fsck/main.js` and `src/lines.js`, every line marked `DS-22`; commit with
+    DS-22, not WS-40): `main.js:264` `abortJob` resets `holeWait`/`defence`/`nudge`; `:604` `holeWait = true` from the
+    claim on; `:609-615` the wait beside a busy hole also runs for a pending defence, `waitOr(1500)` is `wait(1500)` cut
+    short by a defence, `answerDefence`; `:985` the `onPoke` dispatch for `tease` with `data.defence`; `:992` the DS-22
+    block (`onDefence`, `waitOr`, `answerDefence`: shoo = flinch, a scoot back still facing the hole, 2–3 s at a distance,
+    hop back; argue = an answer after a beat, sometimes the last word; away from a hole only a face and a line).
+    `src/lines.js`: the `shooed`, `shooBack`, `argue`, `argueLast` groups after the WS-40 ones. Without a defence poke
+    nothing changes: `waitOr` is `wait`, the loop runs exactly as WS-40's (`defence` is always null).
+  - **Verified** (isolated studio instance 1280×720, port 47841, hour pinned 14:00; Orange forced to tear in 10 times
+    through the expanded Daily Jobs, before the fsck fix below):
+    - Tears t5, t11, t15, t19, t25, t31, t35, t41, t46, t51: fsck claimed after 9.7–49.7 s, repairs started 13.4–53.6 s
+      after the tear opened, closed 15.1–55.2 s (none near the 90 s TTL). He was in front showing the hole 8–50 s,
+      **10 of 10 ≥ 6 s** before the repair. Endings: return behind 6, give way and watch 2, defend 3.
+    - **Defences: 3 of 10** (t15 shoo, t31 **freeze**, t41 shoo): never two defended repairs in a row, never the same
+      kind twice in a row. Freeze: iced at 13.5 s, thawed 17.5 s, repair 19.2 → 20.8 s, finished.
+    - Visuals (`ds22_a`): hole beats (peek, wave, sit with legs dangling), fsck arrives, charge, frost beam, the ice
+      block with "T state. Temperature: also T.", laugh, back behind, thaw, scan, tape, stitch. Forced argue
+      (`ds22_argue`): the exchange showed fsck answered too early (its poke came while fsck was still landing, so it got
+      only a face and a rate-limited line) and his lines were dropped by the talk budget; both fixed afterwards (the
+      fsck fix: a defence that arrives on the way is kept and answered on arrival; `holeWait` from the claim on), **not
+      re-run yet**.
+  - **Left:**
+    - Re-run a forced argue and a forced shoo in studio and check the frames (fsck's back-off and answer, both
+      bubbles); a tear at the very top of the screen clips the bubbles (host bubble placement, not this ticket).
+    - Perf A/B of a tear scene vs HEAD (hooks are ready in the scratchpad: `perf.py tear` with `perf_extra.py`).
+    - Dev notes, In Review.
+  - **Scripts** (scratchpad `crt2/`, not in any repo): `wctl` (guarded widgetctl), `env.sh`, `up.sh`, `c`, `mk.py`,
+    `helpers.js`, `run2.js`, `run_ds22.js`, `perf.py`, `perf_extra.py`, results `ds22_run10.json`; clips in `rec/`. A
+    draft for DS-23 (Orange's actor and social acts, Mochi's side) is in `crt2/draft/`, not applied.
+- **Dev notes (2026-12-05): finished; In Review.** DeskSprite only; WidgetSystem's fsck side of DS-22 (`// DS-22` in
+  `widgets/fsck/main.js`, groups in `src/lines.js`) was committed with WS-40 and is unchanged here. The exact DS-22
+  change is `Lab/handoff/ds22-23/patches/ds22-desksprite.diff` (against HEAD 3bec818; DS-23 is applied on top in the
+  working tree, see DS-23).
+  - **Changed** (line numbers with DS-22 alone):
+    - `src/game.js:18` imports `weighted`; `:71-73` `tearClaims`, `tearRepairing`, `defence` state; `:381` the ticket
+      handler tracks claim/release/progress/resolve of his own tears; `:420-454` the "his hole and fsck" block:
+      `myTear`, `allActors` (actor list cached 250 ms, read only while an act asks), `fsckActor`, `fsckNear` (fsck in
+      front, awake, < 260 px from the hole for 0.5 s), `chooseDefence` (45 %, never two defended repairs in a row,
+      never the same defence twice in a row, none for urgent tears or tears older than 52 s; weights freeze 50 /
+      shoo 25 / argue 25), `noteDefence`; `:1304` the repaint signature includes the act's own effect while
+      `act.anim` (the frost beam).
+    - `src/stickman/layers.js:6` `HOLE_LINES`; `:60` tearIn chains into the hole show; `:68` `actHoleShow` (18–55 s
+      of beats: sit with legs dangling, wave, peek, a nap at most once; the hole is `busy` meanwhile; "Uh oh." when
+      fsck claims; on fsck's arrival a defence, or give way / go back); `:138` `actGiveWay` (watches the repair from
+      the floor, then goes back); `:156` `actDefend` (freeze: wind-up, frost beam, `freeze` poke 4–6 s; shoo:
+      `tease {defence:'shoo'}`; argue: `tease {defence:'argue'}` and a two-line exchange); `:259`
+      `actReturnBack(quiet)`.
+    - **New 2026-12-05:** the argue exchange no longer overlaps: his opening line is a 2 s bubble (`:174`), so it
+      closes before fsck's answer appears next to it, and his closing line waits until fsck's answer has closed
+      (`:206`, act ends at 6 s).
+  - **Verified** (isolated studio instance 1280×720, port 47841, hour pinned 14:00):
+    - 10 forced tear-ins (2026-12-03 run, see the progress note): 10 of 10 showed the hole ≥ 6 s before the repair
+      (8–50 s), repairs started 13.4–53.6 s after opening and closed 15.1–55.2 s (TTL 90 s); 3 of 10 defended
+      (shoo, **freeze**, shoo), never two in a row, never the same kind twice in a row; the freeze iced fsck 4 s,
+      it thawed and finished.
+    - Re-runs after the last fixes, frames checked: **shoo** — "Nope. Go away." → fsck flinches, scoots back
+      ~150 px still facing the hole, "Assaulting a daemon. Noted." 0.6 s later → "Good fsck." → fsck hops back and
+      repairs; hole open 39 s. **Argue** — "I have squatter's rights." → fsck answers 1.8 s later "Squatter's rights
+      don't apply to /dev/sheet0." → "Fine. FINE." → fsck's last word "Bureaucrat and proud."; each bubble readable
+      on its own; hole open 30 s. Clips `Lab/handoff/rec/ds22_shoo.mkv`, `ds22_argue2.mkv`, frames
+      `ds22_shoo.png`, `ds22_argue2.png` (earlier: `ds22_a.mkv`, freeze).
+    - `node --check` (as `.mjs`) on both files; no errors in the instance log.
+  - **Perf A/B** (DS-22 snapshot vs `git archive HEAD` of both repos; normal 1854×1048 layer; Daily/Week Plan,
+    DeskSprite, Mochi, fsck; hour 14:00; both instances up, the other hidden; ABBA; web process CPU from `/proc`,
+    host paints from `WIDGETSYSTEM_PERF_FRAMES`, callbacks from `?perf`; mean ± 95 % CI):
+    - **Idle** (everyone asleep, 3 × 20 s each): web 2.87 ± 0.43 % vs 3.06 ± 0.39 %, host 2.17 vs 2.12 %, host paints
+      2.62 vs 2.88 /s; callbacks identical (DeskSprite 7.5 `every`/s, 0 raf; Mochi 4.4; fsck 0.35). Within noise,
+      0 new idle loops.
+    - **Tear scene, random spot** (4 × 60 s from the tear-in): web 16.0 ± 1.3 % vs 12.6 ± 1.3 %, host 10.1 vs 8.9 %,
+      paints 15.5 vs 12.6 /s. **The gap is fsck's travel, not DeskSprite:** DeskSprite's own paints were *lower*
+      with DS-22 (7.1 vs 8.6 /s, he mostly sits in the hole) and its callbacks identical (35 `every`/s), while fsck
+      drew 5.3 vs 2.8 rAF frames/s because 3 of the 4 A tears happened to be at the top of the screen (fsck springs
+      up ~830 px) against 1 of 4 for B.
+    - **Tear scene, controlled** (Orange placed on the floor at x = 1000 before every tear-in, so both holes are at
+      the same spot, (1000, 907); 4 × 60 s each, ABBA): **web 15.25 ± 1.66 % vs 14.22 ± 2.79 %, host 9.67 ± 0.07 vs
+      9.23 ± 1.27 %, host paints 13.59 ± 0.31 vs 13.97 ± 2.36 /s: within noise.** DeskSprite's own paints 6.8 vs
+      9.8 /s (lower: he sits in his hole instead of roaming in front), callbacks identical (35.0 vs 35.1 `every`/s),
+      fsck 3.8 vs 3.5 rAF frames/s. With DS-22 the repairs started 8.8, 23.0, 26.0 (after a shoo) and 46.8 s after
+      the tear opened (HEAD: 5.6, 12.8, 25.4, 58.7 s; the wait is fsck's WS-40 timing in both).
+  - **Notes for review:** a tear at the very top of the screen can clip the bubbles (host placement, WS-42). The test
+    hooks used (forcing a defence, forcing a tear-in, placing him) live in the scratchpad, not in the repo.
+- **Review + partial QA (2026-12-05, frozen copy: DeskSprite HEAD 3bec818 + the DS-22 patch, WidgetSystem HEAD f2fb7e7; isolated
+  studio instance, port 47871, scratchpad `qa22/`): Changes requested (1 Medium). Perf A/B and the full visual pass were not run.**
+  - **Medium 1: Talks off is ignored by every DS-22 line.** The notice ("Uh oh."), give way, "go back", the freeze/shoo/argue lines
+    and the argue opener are all spoken with `force = true` (`this.say(..., true, true)` in `layers.js`, `{force: true}` in
+    `actDefend`'s argue), and `Brain.say` / `Game.say` skip the `settings.talk` check when `force` is set (`brain.js:76`,
+    `game.js:514`). Verified live with Talks off (`settings.talk === false`, one forced freeze tear): the unforced hole-show lines
+    were dropped ("Aww, my door!" returned false), but "Is that… fsck?", "Hold it right there." and "Ice to meet you." were all
+    spoken. The notice and the give-way/go-back lines happen on every repair he watches, so a user with Talks off gets 2-3
+    bubbles per tear plus 3-4 more on a defended one. Fix: pass `important` without `force` (important already skips the budget
+    and the cooldown, but still respects Talks off) and `{important: true}` instead of `{force: true}` for the argue opener. With
+    Talks off the argue defence should degrade (skip the `argue` poke, or choose freeze/shoo only) rather than have fsck answer
+    a silent Orange.
+  - **Lows (none blocks):**
+    1. **Real defence rate is about 32 %, not 45 %.** `chance(0.45)` is only rolled when the previous repair was not defended, so the
+       stationary share is 0.45 / 1.45 = 31 % (simulated 32.0 %; P(at least 2 of 10) = 96 %, P(at least one freeze) = 92 %). It
+       meets the acceptance and is arguably better for "rare", but the notes and the WS-39 design say 45 %: either say "~1 in 3" or
+       raise the roll to about 0.65 if 45 % is wanted.
+    2. `lastDefended` is cleared on every skipped roll (urgent, older than 52 s, wrong mode) but a repair that never reaches
+       `chooseDefence` (he is no longer in the hole when fsck arrives, as in 1 of 10 runs) leaves it set, so the next repair is
+       skipped for free. Harmless, only lowers the rate a little.
+    3. Pokes are fire-and-forget: if `shoo`/`argue` are rejected (rate, hidden, offscreen) or fsck is frozen (it ignores `tease`
+       while frozen; DS-23 adds Mochi stuns), he still says his lines to nobody. Only the freeze path checks the result. Check
+       `r.ok` for shoo/argue too and fall back to a give way.
+    4. The `busy` flag is held for up to ~75 s now. A hot reload of DeskSprite during the show (not tested live; read from the code)
+       loses `myTears` and the act, and nobody clears `busy`; fsck gives up waiting after 6 x 1.5 s and repairs anyway, so it
+       costs nothing but the show. Fine, noted.
+    5. `f.state !== 'sleep'` in `fsckNear` works (fsck sets `state: 'sleep'` in `setState`), but a claimed ticket already implies it
+       is awake, so the check is dead weight. Cosmetic.
+  - **Read and found right:** the odds and both never-twice rules in the code; acts start and end through `Brain.start`/`endAct`
+    (every `end` clears `busy`, `calmFps` and held poses, no lines or rewards on interrupt, DS-27/28); the tear gone mid-act
+    (`myTear` null ends the show, `T.update` on a closed ticket returns false, no throw); `tearRepairing` ends the show when fsck
+    patches without a defence; the 90 s TTL (show at most 55 + 15 s, defence refused after a tear is 52 s old, the host mends
+    at 90 s regardless, and fsck repairs after 9 s of waiting even if `busy`); idle cost (the `act.anim` signature term is a
+    property read, `allActors` is read only while `claimed`, at most 4 times a second, no timers or loops added).
+  - **Live checks that passed** (10 forced tear-ins on the expanded Daily Jobs, hour pinned 14:00, studio 1280x720):
+    - Hole shown (front layer until the repair starts): 14.9, 5.1, 5.4, 5.9, 49.1, 18.1, 49.2, 17.5, 57.1, 18.7 s: **7 of 10 at
+      6 s or more** (acceptance 6); the three short ones are fsck's 0-4 s bucket (claim 3.5-4.6 s after the tear opened).
+      Tear open 9.0-61.0 s (median 22), none near the TTL. Hole-show endings: 3 defences, 5 give way, 1 "go back", 1 where the
+      show had already ended and he was elsewhere when fsck came.
+    - Defences: argue (t0), freeze (t6), argue (t8): 3 of 10, never two in a row, never the same kind twice in a row. Freeze: the
+      wind-up, "Hold it right there." -> frost beam -> fsck iced (T state, "Who put me in /dev/freezer?"), thawed 4.1 s later
+      ("Defrosted. Resuming. Grumpily."), repaired. Argue: "This is a feature, not a bug." -> 2.0 s -> "Squatter's rights don't
+      apply to /dev/sheet0." -> "Ugh. Bureaucrats." and the second run "I have squatter's rights." -> "Windows have glass. This
+      has edges." -> "Agree to disagree." -> "Bureaucrat and proud." (each bubble readable alone). Forced shoo: "Nope. Go away." ->
+      fsck "Hey! I have a ticket!" / "Fine. Two meters. Logged." -> "Thank you." -> fsck hops back, repairs 4.2 s later.
+    - Edges: **fight started during the show** (interrupt): `busy` cleared at once, no lines, fsck repaired the tear 26 s in while he
+      fought, he returned to chill afterwards, no errors. **Sheet collapsed mid-defence** (freeze, 1.2 s in): the tear closes, the act
+      finishes into returnBack in about 2 s, `calmFps` 0, fsck thaws and drops its job, no errors. **Widgets hidden mid-defence**: the
+      act pauses with the game and the freeze goes out after unhide, no errors. Log: 0 error lines in the whole run.
+  - **Observation for WS-40 (not DS-22):** the first four tears after the start had fsck waits of 1.9-2.4 s (`cap - age` of the 4 s
+    cap), later ones 14-49 s; the mix should be 20 % short, so four short in a row is unlikely. Not understood; it is why 3 of
+    the 10 shows were under 6 s.
+  - **Visuals** (clips are in the scratchpad, frames copied): `Lab/handoff/rec/ds22_qa_freeze.png` (the frost blast landing, fsck
+    iced, "Freeze!"), `ds22_qa_shoo.png` ("Nope. Go away." and the flinching fsck). Both read well and are funny. A back-layer
+    bubble of fsck's ("Oh. inotify. Of course.") can show through under the sheet and overlap his; that is host/fsck, not this ticket.
+  - **Not done:** idle and tear-scene perf A/B (waits for the fix), the Talks-off re-run, a fresh-eyes visual pass of argue.
+- **In progress (paused 2026-12-05, QA; status stays `Changes requested` until round 2 is finished):**
+  - **Re-checked so far (round 2, snap22 with `ds22-desksprite-v2.diff`):**
+    - Diff review: v2 changes only what was asked (every DS-22 line is `say(..., false, true)`, the argue opener is `{important: true, duration: 2000}`, `chooseDefence` rolls 0.8 and never picks argue with Talks off). No `force` is left in the DS-22 code. The Medium is fixed in the code. New Low (see below).
+    - **Talks off, live:** forced freeze (fsck froze, thawed, repaired), forced shoo, two forced no-defence tears: zero Orange bubbles (the only front-layer lines were fsck's: "kernel: fsck: frozen (thermal event)", "Assaulting a daemon. Noted."), no errors. The natural Talks-off run (6 tears, defence kinds must be freeze/shoo only) was started and cut off: not done.
+    - **Talks on, live, forced:** freeze, argue and shoo all spoke their lines despite the chill budget ("Oh no. Tape." / "Hold it right there." / "Chill out!"; "It's not a hole. It's a WINDOW." / "Agree to disagree."; "Out! This is MY hole." / "Thank you."), fsck answered each.
+    - **New Low 6:** `fsckNearT` is never reset between tears (it is only cleared when `fsckNear` runs and fsck is not near). If fsck is already beside the new hole at the first check of the next show (its 0-4 s bucket), the 0.5 s wait is skipped: seen in the forced argue run, where "Here comes the janitor." and the argue opener were spoken 2 ms apart, so the notice was replaced before it could be read. Fix: reset `fsckNearT = 0` when the hole show starts (or per tear id). Low; accepted unless he wants it.
+  - **Lows 2-5:** accepted, not changed.
+  - **Left:** natural Talks-off run; idle perf A/B and controlled tear-scene perf A/B (hole at a fixed spot, snapshot vs HEAD trees of both repos, ABBA, `perf2.sh` is ready and untested); count fsck's claim delays over about 10 tears (WS-44 if the short-wait cluster repeats; round 1 had 4 of the first 4 at 1.9-2.4 s); then Accepted / Reopened.
+  - **Where things are:** scripts and results copied to `Lab/handoff/ds22-23/qa22/` (`env.sh` guard, `start.sh`, `ctl.sh`, `go.sh`, `helpers*.js`, `seq1.sh`, `perf2.sh`, `show.py`, `lines.py`, `run10.json*`, `seq1.false.out`, `seq1.true.out`); live copies in the scratchpad `qa22/` (`headws`/`headds` = `git archive` of f2fb7e7 / 3bec818). Frames: `Lab/handoff/rec/ds22_qa_freeze.png`, `ds22_qa_shoo.png`. Instances are stopped.
+- **QA round 3 (2026-12-05, snap22 = HEAD 3bec818 + `ds22-desksprite-v3.diff`, WidgetSystem f2fb7e7; scratchpad `qa22/`, copied to `Lab/handoff/ds22-23/qa22/`): Accepted (QA paused by the user's shutdown right after the last run; everything below is done).**
+  - **Low 6 fixed.** Tear B opened right after tear A at the same spot, forced argue, 6 pairs: notice-to-opener gaps 2.1, 2.0, 1.9, 1.7, 1.0 s. Forcing the worst case (stale `fsckNearT = 1` set before the show, fsck stubbed beside the hole at the claim, 3 runs): gaps 0.504, 0.504, 0.517 s, i.e. exactly the 0.5 s minimum. Fine, but in that rare case "Oh no. Tape." is up only half a second (new Low 7, cosmetic: give the notice 1 s).
+  - **Natural Talks off:** 8 natural tears (Orange chose them himself; test set tear = often and cleared the 120 s `lastSealed` cooldown), 8 hole shows, defences: 2 freezes and 1 shoo (fsck lines), no argue (as designed). **Zero DS-22 Orange lines or bubbles**; the only Orange lines spoken were HEAD's own `force`d fish ("!!!", "Caught one!") and landing ("...ow.") lines. 0 error lines in the log. Notes: log `qa22/b_talkoff.lines`.
+  - **fsck claim delays (item 4), 29 tears** (9 per-tear waits from the 10-run, 12 from 6 back-to-back pairs, 8 natural): 9 short (< 4 s, 31 %), 14 at 10-20 s (48 %), 6 at 20-50 s (21 %), none at 4-10 s, longest 45.8 s, longest streak of short waits 2 (design 20 / 55 / 25 %; 4000 direct samples of `repairWait` give 21.5 / 53.8 / 24.7 %). Within chance (31 % vs 20 % over 29 is 1.5 sigma). The 10-run (9 tears, one forced tear-in never opened because the pointer rule turned it into a wander): claims 1.6-41 s after the open, 9 of 9 shows (3.4-48.3 s hole open before the repair; the three short ones are the 0-4 s bucket), 2 freezes, 1 shoo, 1 argue, none twice in a row. **No WS-44.**
+  - **Perf A/B (item 3), nested display :98 (Xephyr, no compositor, software paint), so absolute numbers are far from the developer's real-display ones; compare ratios.** Studio 1280x720, clock and sysmon removed from the layout, hour pinned (3 for idle, 14 for tear), snapshot vs `git archive` HEAD of both repos, ABBA twice, web process from `/proc` ticks and `pidstat -p` (agree within 0.1), host paints from `WIDGETSYSTEM_PERF_FRAMES`:
+    - **Idle** (Orange dormant, 30 s x 4 per tree): web median 2.41 vs 2.49 % (snapshot vs HEAD; values 1.93-2.79 and 2.16-2.69, one outlier each: 29.3 % in the very first run and 9.5 %), host median 1.30 vs 1.33 %, paints median 5.0 vs 5.2 /s. Within noise; 0 new loops (Orange `dorm: true`).
+    - **Tear scene, hole at x = 900** (60 s from the tear-in x 4 per tree): web **54.3 +- 5.3 vs 46.5 +- 6.0 %** (ratio 1.17, ranges 49.7-60.8 vs 38.4-52.7, p about 0.1 with n = 4), host 3.47 vs 3.08 %, paints 7.8 vs 7.3 /s. The windows start at the tear-in and the repair start is random (11-41 s), so a run with a defence or a late repair differs; the ranges overlap and the dev's real-display run was 15.25 vs 14.22 % (ratio 1.07). I read it as within noise but on the high side; if the user ever sees a heavier tear scene, start by re-measuring with a compositor (a real display).
+  - **Lows 2-5:** accepted as Lows, unchanged. New: Low 7 above.
+  - **Not done:** a fresh-eyes visual pass of the argue frames (clips from round 1 and 2 were fine; no new recording because the user needed the real screen). Scripts: `env.sh` (guard, now also refuses anything but DISPLAY :98), `start.sh`, `perf3.sh` + `perfrun.sh` (perf), `helpers4-7.js` (pair runner, natural runner, tear tracker, Low 6 stub), `stubrun.sh`, `lines2.py`, results `perf2.results`, `perf3.summary.txt`, `stub.out`, `b_talkoff.lines`. Instances are stopped.
 - **History:**
   - 2026-11-26 · QA · Open · exploratory session idea
   - 2026-11-26 · developer · Open · read; proposal still to write
   - 2026-12-01 · PM · Open · user approved and extended: varied lingering, Orange defends the hole (freeze fsck), fsck walks/jumps (WS-39, WS-40)
+  - 2026-12-02 · Dev · In Progress · started, then paused at the user's request (see the note above)
+  - 2026-12-03 · Dev · In Progress · resumed: 10 forced tear-ins (10/10 hole shown ≥ 6 s, 3 defences incl. a freeze), fsck shoo/argue side; paused again (PC shutdown)
+  - 2026-12-05 · Dev · In Review · argue timing fixed, shoo/argue re-run (frames checked); idle and controlled tear-scene A/B within noise (random-spot gap is fsck travel); patch in Lab/handoff/ds22-23
+  - 2026-12-05 · Review · Changes requested · 1 Medium (Talks off is bypassed: every DS-22 line is `force`d; verified live), 5 Lows; code and live behaviour otherwise sound (7/10 shows >= 6 s, 3 defences argue/freeze/argue, fight/collapse/hidden edges clean, 0 errors); QA perf and visuals wait for the fix
+  - 2026-12-05 · QA · Accepted · v3 re-check: Talks off clean (8 natural tears, 0 Orange lines, 0 errors), Low 6 fixed (notice gap >= 0.5 s), claim delays 31/48/21 % over 29 tears (no WS-44), idle A/B within noise (web median 2.41 vs 2.49 %), tear scene 54 vs 47 % web on :98 (ratio 1.17, overlapping ranges); new Low 7 (notice up 0.5 s when fsck is already beside the hole)
 
 ## DS-23 · Orange, Mochi and fsck notice each other
 - **Type:** Feature · **Severity:** Medium · **Status:** Open (planned, user: "very need", 2026-12-01) · **Reporter:** QA
