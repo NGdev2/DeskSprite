@@ -128,10 +128,13 @@ export class Game {
       this.settings = s;
       this.sound.on = !!s.sound;
       this.stick.setScale(s.scale || 1);
+      const el = this.hit?.map.get(this.stick), name = s.name || 'Orange';   // DS-23: his actor follows a rename
+      if (el?.setActorState && el.actor?.name !== name) el.setActorState({ name });
     });
     ctx.on('key', (k) => this.arena?.key(k));
     ctx.on('message', ({ data }) => this.onMessage(data));
-    ctx.every(1000, () => { this.refreshWidgets(); if (this.dormant) this.dormantTick(1); });
+    ctx.every(1000, () => { this.refreshWidgets(); if (this.dormant) this.dormantTick(1); this.actorState(); });   // DS-23: actorState
+    ctx.on('actor-poke', (e) => this.brain.onActorPoke?.(e));   // DS-23: Mochi and fsck reaching him (WS-39)
     // dozing while a widget is dragged (a drag sends no layout event until it ends): wake within 250 ms, so he
     // and any app standing on it ride along. Reads stored rects only; no paints.
     ctx.every(250, () => { if (this.dormant && this.widgetPlatformsMoved()) this.wake(); });
@@ -500,6 +503,17 @@ export class Game {
     if (!free.length) return null;
     if (want === null) return pick(free);
     return free.reduce((best, x) => (Math.abs(x - want) < Math.abs(best - want) ? x : best));
+  }
+
+  // ---------------------------------------------------------------- neighbours (DS-23)
+  // What other widgets see of him (his actor's state): 'sleep', 'fight', or his act ('holeShow', 'sit', …; 'idle'
+  // between acts). A plain property write on the existing 1 s timer, only when it changed: no DOM write, no paint.
+  actorState() {
+    const el = this.hit?.map.get(this.stick);
+    if (!el?.setActorState) return;
+    const act = this.brain.act?.name;
+    const state = this.mode === 'fight' || this.mode === 'ending' ? 'fight' : act === 'sleep' || act === 'bedtime' || this.dormant ? 'sleep' : act || 'idle';
+    if (el.actor?.state !== state) el.setActorState({ state });
   }
 
   // ---------------------------------------------------------------- helpers used by actors

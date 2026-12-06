@@ -8,6 +8,7 @@ import { Drawn, shapePoints, Projectile, Popup, Ball } from '../world/objects.js
 import { makeItem } from '../world/sketch.js';
 import { installTricks } from './tricks.js';
 import { installLayers } from './layers.js';
+import { installSocial } from './social.js';   // DS-23
 import { GRAVITY } from '../world/physics.js';
 import { clamp, rand, pick, chance, weighted, sign, dist, lerp, segDist, EDGE } from '../util.js';
 import { APPS } from '../actors/lore.js';
@@ -147,6 +148,7 @@ export class Brain {
     const ball = g.objects.find((o) => o.kind === 'ball' && !o.dead);
     const apps = g.apps.filter((a) => a.alive);
     const files = g.objects.filter((o) => o.kind === 'file' && !o.broken);
+    const social = this.socialPick();   // DS-23: a moment with Mochi or fsck (rare: see social.js)
     // naps: a tired stickman sleeps soon; at night he's drowsy, but after a nap he stays up a while
     const napOk = g.t > (this.napAt || 0);
     const napW = N.energy < 25 ? 40 : !napOk ? 0 : night ? (N.energy < 90 ? 12 : 3) : N.energy < 50 ? 4 : 0.5;
@@ -185,6 +187,7 @@ export class Brain {
       { w: g.tearWeight(mis), f: () => this.actTearIn() },
       { w: s.layer === 'front' && g.ledgePlatforms().length ? 6 : 0, f: () => this.actSitInHole() },
       { w: s.layer === 'front' ? 2 + g.frontTime() / 15 : 0, f: () => this.actReturnBack() },
+      { w: social ? social.w : 0, f: () => this.actSocial(social) },   // DS-23
     ];
     const o = weighted(opts);
     if (o) o.f();
@@ -1173,3 +1176,4 @@ const segDistTo = (p, b) => segDist(p.x, p.y, b.x1, b.y1, b.x2, b.y2).d;
 
 installTricks(Brain);
 installLayers(Brain);
+installSocial(Brain);   // DS-23

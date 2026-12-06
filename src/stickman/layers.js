@@ -141,11 +141,19 @@ const layers = {
     const x = clamp(s.x + rand(-90, 90), 60, g.w - 60);
     s.jumpTo(x, g.floor.y);
     this.say(pick(['Fine. I\'ll supervise.', 'Go on then.', 'Careful with my door.']), false, true);
+    const tease = chance(0.5);   // DS-23: half the time he heckles the repair once fsck is at it
     this.start('giveWay', (dt, a) => {
       if (!a.landed) { if (s.onGround && a.t > 0.3) { a.landed = true; a.t2 = 0; } return a.t > 4; }
       a.t2 += dt;
       const f = g.fsckActor();
       if (f) s.faceTo(f.rect.x + f.rect.w / 2);
+      // DS-23: right as fsck gets to work (not at the end: the "my door!" line on the repair's end would cut it off)
+      if (tease && f && f.layer === 'front' && g.tearClaims.get(id) && g.myTear(id) && !a.teased && a.t2 > 1.4) {   // his give-way line has been up ~2 s
+        a.teased = true;
+        s.play('taunt', 1.2);
+        this.sayS('teaseFsck');   // social.js: the same pool as his tease of a working fsck
+        g.ctx.desktop.poke?.(f.id, { kind: 'tease' });
+      }
       if (!g.myTear(id) && !a.after) { a.after = a.t2; }
       if (a.after != null && a.t2 - a.after > rand(1.5, 3)) { this.actReturnBack(); return false; }
       return a.t2 > 25;

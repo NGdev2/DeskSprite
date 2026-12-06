@@ -29,7 +29,9 @@ export class Hitboxes {
 
   make(entity, kind) {
     const layer = kind === 'stick' ? this.g.stick.layer || 'back' : this.layer;
-    const el = this.g.ctx.overlay.create({ interactive: this.interactive, className: `ds-hit ds-hit-${kind}`, layer });
+    // DS-23: his hitbox is his actor, so Mochi and fsck see him (ctx.desktop.actors()) and can poke him
+    const actor = kind === 'stick' ? { role: 'creature', name: this.g.settings.name || 'Orange', kind: 'stickman' } : undefined;
+    const el = this.g.ctx.overlay.create({ interactive: this.interactive, className: `ds-hit ds-hit-${kind}`, layer, actor });
     el.dataset.kind = kind;
     el.addEventListener('pointerdown', (e) => this.down(e, entity, kind, el));
     el.addEventListener('pointermove', (e) => this.move(e));

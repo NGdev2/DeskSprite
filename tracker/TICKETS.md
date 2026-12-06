@@ -2725,7 +2725,7 @@ DS-20 fix ready
   - 2026-12-05 · QA · Accepted · v3 re-check: Talks off clean (8 natural tears, 0 Orange lines, 0 errors), Low 6 fixed (notice gap >= 0.5 s), claim delays 31/48/21 % over 29 tears (no WS-44), idle A/B within noise (web median 2.41 vs 2.49 %), tear scene 54 vs 47 % web on :98 (ratio 1.17, overlapping ranges); new Low 7 (notice up 0.5 s when fsck is already beside the hole)
 
 ## DS-23 · Orange, Mochi and fsck notice each other
-- **Type:** Feature · **Severity:** Medium · **Status:** Open (planned, user: "very need", 2026-12-01) · **Reporter:** QA
+- **Type:** Feature · **Severity:** Medium · **Status:** Accepted (QA 2026-12-06) · **Reporter:** QA
 - **Observation:**
   - DeskSprite's overlays are created without `actor: {role, name, kind}`, so `ctx.desktop.actors()` shows only
     Mochi and fsck. Orange is invisible to them.
@@ -2741,9 +2741,238 @@ DS-20 fix ready
   - Rare and paint-cheap: event-driven, no polling loops faster than today's, no new idle cost.
 - **Acceptance:** in 15 minutes of chill with Mochi and fsck on screen, at least a few visible two-way moments
   (a bubble from each side, or a shared action), and no one standing on top of another. Idle cost within noise.
+- **In progress (2026-12-05, Dev; paused by a tool limit; superseded by the paused note below):** code written, not yet verified.
+  - DeskSprite (live tree, on top of DS-22): `src/stickman/social.js` (new: his moments with Mochi and fsck, replies
+    to pokes), `src/ui/hitboxes.js` (his actor, role `creature`), `src/stickman/brain.js` (install + choose option),
+    `src/game.js` (`actor-poke` listener, `actorState()` on the 1 s timer), `src/stickman/layers.js` (heckles the repair
+    in `actGiveWay`). All marked `DS-23`.
+  - WidgetSystem (applied, marked `// DS-23`): `widgets/pet/main.js` + `style.css` (sleep state, poke replies, visits
+    to Orange), `widgets/fsck/main.js` + `src/lines.js` (answers him by name, scans him on 35 % of patrols).
+  - Checked: `node --check` on every changed file; WidgetSystem unit tests 53 OK; Orange shows up in the actor list as
+    `creature`; a forced greet worked both ways ("Yo, Mochi." → Mochi "hi!").
+  - Left: clips of each moment, the 15-min chill acceptance (`watch.js`), perf A/B (idle with Mochi asleep, chill
+    with Mochi awake), Dev notes. Later additions (PM): riding along while fsck rolls, Mochi following him.
+- **In progress (paused 2026-12-05, Dev, at the user's request):** every moment verified live; chill run cut short;
+  perf A/B and Dev notes left. Nothing committed; all instances stopped; the code loads (`node --check` on all 8 files).
+  - **Verified in studio** (isolated instance, 1280×720, hour pinned 14:00; forced through the scratchpad hooks, each
+    clip's frames read): greet ("Hey, Mochi!" → "hi!" + hop), pet (crouch, hearts, "hehe, more" → "Pat pat."), tag →
+    he runs off → "Too slow!" → Mochi hops after him and tags back → "Rematch!"/"No fair!", cookie (arc, "Share? Fine.
+    Here." → "nom nom"), Mochi's own visit (walks up, "boop! tag!" → "Oh, it's ON." → he tags back, "Gotcha back!"),
+    fsck wave on wake ("Hey, tin can!" → "Hello, Orange. Touch nothing."), fsck scan on patrol (hops beside him, scan
+    beam, "Orange: unsigned binary. Logged." → "Stop logging me!"; 1 scan in 3 forced runs), heckle during a repair
+    ("More tape. MORE." → "Spot noted. Spot ignored."), poke replies both ways (pet/greet/tease/gift/freeze/scan, all
+    answered), Talks off (all three silent via settings; pokes, poses, hops, the tag chase still happen).
+  - **Fixes made while verifying:**
+    - `DeskSprite/src/stickman/social.js`: `spotFree`/`freeX` (he never stops closer to another creature than its half
+      width + 24 px: he used to stand on fsck when greeting Mochi next to it); after a tag he runs away from Mochi,
+      never past it, down to the floor when the widget is too small, approaching from the side with room; a poke that
+      arrives mid-jump is answered on landing (was dropped); his scan answer waits 2.3 s (it covered fsck's line); the
+      fsck wave weight 10 → 18 (about one wake-up in two; ~3 decisions fall in the 25 s window).
+    - `DeskSprite/src/stickman/layers.js` (`actGiveWay`, DS-23 lines only): the heckle fires ~2 s after his give-way
+      line, as fsck starts (it fired at the end and the "Fine, fsck. FINE." resolve line cut it off after 0.7 s).
+    - `WidgetSystem/widgets/pet/main.js`: cornered on a small widget, Mochi hops down instead of a 30 px hop; its tag
+      back hops over to his surface (it only walked, so it failed across surfaces).
+    - `WidgetSystem/widgets/fsck/main.js`: DS-23 lines go through `sayC` (silent with Talks off; they used `force`);
+      the suspect line lasts 2.2 s.
+    - All DeskSprite lines are `important`, never `force` (the DS-22 v2 rule). DS-23 vs DS-22 v2: 8 hunks + `social.js`.
+  - **Not applied yet (prepared):** `fix_busy.py` makes him always answer a poke with a line while busy (today 50 %; in
+    the chill run Mochi's greet got no reply because he was mid-parkour). Apply it, then `node --check`.
+  - **15-min chill: cut at ~4 min by the pause** (studio s1, natural, no forcing): 2 moments, both two-way (Mochi's
+    visit + greet at 83 s; his greet at 229 s "Morning, blob." → "hiii ♪"); bubbles DS 13 / Mochi 5 / fsck 2; 438
+    samples of `watch.js`: 0 standing on top, 1 sample of overlap > 30 % (Orange/fsck, 0.51, while fsck rolled past).
+    Rerun the full 15 min.
+  - **Left:** the full 15-min chill (`chill.sh s1 900 chill15`, then `anal.py res/chill15.json`); perf A/B
+    (`run_perf.sh`: idle pc/pb with Mochi energy 10, chill qa/qb; perf.py now also logs pidstat; the shell must be on
+    `&perf=1`, the runner does it); a clean scan clip after the timing fix; Dev notes and In Review. Later additions
+    (PM, left out): riding along while fsck rolls, Mochi following him.
+  - **Where things are:** tools and results copied to `Lab/handoff/ds22-23/ds23-tools/` (wctl guard, mk.py, helpers.js
+    + h23.js hooks, mom.sh, zoom.sh, chill.sh, watch.js, anal.py, perf.py, run_perf.sh, pokes.js, fix_busy.py) and
+    `ds23-results/` (event logs per clip, partial chill, both diffs, `social.js` snapshot). Clips and sheets in
+    `Lab/handoff/rec/ds23_*` (pet, tag_run, tag_back, gift, visit, wave, heckle, talks_off, scan_before_fix). The
+    tools hard-code the session scratchpad: set `DEV` at the top of each when the scratchpad is new; instance dirs
+    must be recreated with `mk.py` (pc/pb/qa/qb as described in `run_perf.sh`; HEAD archives via `git archive`).
+- **Dev, resumed 2026-12-05:** tools re-made in a new scratchpad (`wctl` guard now checks every XDG/WIDGETSYSTEM path; `rec.sh` picks its own studio window by process env, since QA's studio window has the same size). `fix_busy` applied, adapted (see Dev notes). WS unit tests 53 OK; `node --check` on all 8 files OK. 15-min chill running (studio s1).
+- **Chill run A (15 min, 2026-12-05):** 7 moments, 5 two-way; 0 → 22 "on top" samples (all Orange/Mochi) and 57 overlap samples (48 Mochi/fsck, 7 Orange/Mochi, 2 Orange/fsck). Two of Mochi's greets got no answer, both while he was in a long `wander` (climbing): the mid-jump retry gave up after 2 s. Fixed (after the retries he answers with a line only). Rerun with per-sample logging running (the first rerun was voided: the machine slept mid-run).
+- **Test display moved (coordinator, at the user's request):** all instances now run on the nested Xephyr `:99` (no compositor, no backdrop); the guard refuses any other display. The second rerun was stopped at ~10 min for the move (no result kept); chill rerun on `:99` running.
+- **Chill acceptance (15 min, `:99`, after both fixes): passed.** 7 moments, 7 two-way; bubbles DS 47 / Mochi 9 / fsck 2; 0 standing on top (2 samples, both mid-jump); 20 of 1802 samples overlap > 30 % (9 Orange/fsck, 9 Orange/Mochi, 2 moving), all brief walk-ins (a portal or plane landing on fsck's dock, standing next to Mochi), none longer than 2 s. A busy reply showed up live (tag during a trick → "Later! Busy!").
+- **In progress (paused 2026-12-05 ~13:00, Dev, PC shutting down; superseded by the Dev notes below):** chill acceptance passed, scan clip done; perf A/B, Dev notes and In Review left. Nothing committed; all instances stopped; code loads (`node --check` on all 8 files OK, WS unit tests 53 OK).
+  - **Fixes today** (`DeskSprite/src/stickman/social.js`, DS-23 lines only):
+    - **busy reply (`fix_busy`, applied and adapted):** while busy (his hole, a trick, parkour…) he always answers a poke with a line (it used to be 50 %), with no pose or act change, `important`, never `force` (silent with Talks off). A tag gets its own pool ("Not now, jelly!", "Later! Busy!", "Time out!"), not "Oh, it's ON.", since he won't chase.
+    - **airborne poke:** if he is still climbing or flying after the 5 × 400 ms retries, he answers with a line instead of dropping the poke. Found in chill run A: 2 of Mochi's greets went unanswered during long climbs.
+  - **15-min chill (`:99`, after both fixes):** 7 moments, 7 two-way; 0 standing on top; 20/1802 overlap samples, all brief walk-ins. Run A, on `:0` before the airborne fix: 7 moments, 5 two-way; 22 on-top samples (Orange/Mochi, not localised: no per-sample log yet); 57 overlap samples (48 Mochi/fsck: fsck rolling past, or Mochi on fsck's dock widget).
+  - **Scan clip (`:99`):** fsck hops off its widget beside him, never onto him; beam; "Checking Orange for loose pixels."; then he answers "Stop logging me!" after fsck's line has closed. Frames read.
+  - **Left:**
+    - Perf A/B (`run_perf.sh`, both sides on `:99`, studio 1280×720; absolute numbers differ from the real display). The idle run was cut after 2 of 8 samples; B woke into parkour; not usable.
+    - Dev notes, then In Review.
+    - Patches, written but to regenerate if code changes: `Lab/handoff/ds22-23/patches/ds23-desksprite.diff` (live minus HEAD + v3; checked: it reproduces live `src`) and `ds23-widgetsystem.diff` (applies to HEAD).
+    - Code check: 0 new periodic loops; only one-shot timers on events, plus one call on the existing 1 s timer.
+  - **Where things are:**
+    - Tools: `Lab/handoff/ds22-23/ds23-tools/`. Set `DEV`/`D` when the scratchpad is new. The `wctl` guard forces `DISPLAY=:99` (Xephyr must run) and checks every XDG/WIDGETSYSTEM path; `rec.sh` records its own window on `:99`; new: `scan.js` (forced scan), `tr.py` (tracker lines); `watch.js`/`anal.py` log each overlap sample.
+    - Results: `ds23-results/` (`chill15.*`, `chill15_run_a_display0.*`, `scan2.ev`, `perf_partial.progress`).
+    - Clips: `Lab/handoff/rec/ds23_scan2.mkv` + `ds23_scan2_sheet.png`, `ds23_chill15.mkv`.
+    - Perf instances: recreate them with `mk.py` (`--studio 1280x720 --perf`, pc/pb with `--mochi 10`, B trees = `git archive HEAD` of both repos).
+- **Dev notes (2026-12-06): finished; perf A/B within noise; In Review.** Nothing committed. Against DeskSprite HEAD
+  e4adca4 and WidgetSystem HEAD f2fb7e7; every change is marked `DS-23`. Patches (checked today: they reproduce the
+  live trees from HEAD): `Lab/handoff/ds22-23/patches/ds23-desksprite.diff`, `ds23-widgetsystem.diff`.
+  - **Changed, DeskSprite:**
+    - `src/stickman/social.js` (new): his moments with Mochi and fsck as acts in the chill loop (`socialPick`,
+      `actSocial`: greet, pet, tag and run off, cookie, wave at fsck when it wakes) and his answers to pokes
+      (`onActorPoke`: greet, pet, tag, tease, gift, freeze, scan; busy → a line only; mid-jump → answered on landing,
+      or a line after 5 tries). `spotFree`/`freeX`: he never stops closer to another creature than its half width +
+      24 px. Rare: one own moment every ~2 min at most; all lines `important`, never `force`.
+    - `src/ui/hitboxes.js:32`: his hitbox is his actor (role `creature`, his name, kind `stickman`).
+    - `src/game.js:134-135`: `actorState()` on the existing 1 s timer, `actor-poke` listener; `:506` `actorState()`
+      (sleep / fight / his act; a property write only when it changes).
+    - `src/stickman/brain.js:11, 151, 190, 1179`: installs `social.js`, the social option in his act choice.
+    - `src/stickman/layers.js:144-150` (`actGiveWay`): half the time he heckles fsck's repair ~2 s after his
+      give-way line, with a `tease` poke.
+  - **Changed, WidgetSystem:**
+    - `widgets/pet/main.js`: actor state `sleep`/`idle`; poke replies (hearts and purr, hop and "hi!", tag → hops
+      away then tags back, turns its back on a tease, shiver, nom); its own visits to Orange on the 4 s follow timer
+      (≤ once per 3 min, 25 % of ticks, same surface within 260 px, stops 60 px beside him); arrival checked on the
+      250 ms timer only while a visit is pending. `style.css:47`: the shiver.
+    - `widgets/fsck/main.js`: answers him by name (greet, heckle; ≤ once per 15 s, silent with Talks off), scans
+      him on ≤ 35 % of patrols (hops beside him, never onto him). `src/lines.js:49`: his line groups.
+  - **Verified:** every moment in studio (see the 2026-12-05 notes and clips); 15-min chill on `:99` passed (7
+    moments, 7 two-way, 0 standing on top); `node --check` on all 8 files OK; WS unit tests 53 OK (2026-12-06,
+    isolated dirs).
+  - **Perf A/B** (2026-12-06, both on `:99`, studio 1280×720, `&perf=1`; A = live trees, B = `git archive HEAD` of
+    both repos; both up, the other hidden; ABBA; CPU from `/proc` (pidstat agrees within 0.1), host paints from
+    `WIDGETSYSTEM_PERF_FRAMES`, callbacks from `?perf`; mean ± 95 % CI; tools `ds23-tools/perf.py`, results
+    `ds23-results/perf_*.json`):
+
+    | scenario | web CPU % | host CPU % | host paints/s | Xephyr CPU % |
+    |---|---|---|---|---|
+    | idle A (8 × 30 s) | 1.35 ± 0.19 | 1.11 ± 0.08 | 0.82 ± 0.33 | 0.03 |
+    | idle B (8 × 30 s) | 1.32 ± 0.18 | 1.07 ± 0.06 | 0.83 ± 0.34 | 0.02 |
+    | chill A (16 × 45 s) | 22.6 ± 1.9 | 4.13 ± 0.32 | 7.57 ± 1.18 | 0.73 |
+    | chill B (16 × 45 s) | 21.8 ± 1.3 | 4.03 ± 0.21 | 6.61 ± 0.41 | 1.07 |
+
+    - **Idle** (Mochi energy 5 → asleep, Orange forced into a night sleep → dormant, fsck asleep): identical.
+      Callbacks identical too (DeskSprite 7.53 `every`/s, Mochi 4.43, fsck 0.33, 0 rAF): **no new periodic loops.**
+    - **Chill** (Mochi awake, Orange's natural chill, two runs of 8 × 2): within noise. The paint gap is fsck: its
+      cron session happened to fall in 3 A samples (fsck rAF), none in B; without those samples A is 6.63 ± 0.45
+      paints/s, 22.5 ± 2.2 % web. DeskSprite's own paints 4.18 vs 4.12 /s.
+    - GPU: not measurable here (Xephyr draws in software); Xephyr's CPU is shown instead. Absolute numbers differ
+      from the real display.
+    - Method fixes in the tools: the idle sleep is forced as a night sleep (a day nap ends after ~20 s once his
+      energy is full, so B and A kept waking into parkour), Mochi's stats are reset before each run (it had slept its
+      energy back up), boot settle 60 s, samples where anyone woke are redone. Earlier attempts voided.
+  - **Known limits / follow-ups:**
+    - Portal or plane landings don't avoid creatures: brief overlaps when he lands on fsck's dock or next to Mochi
+      (the 20 overlap samples in the chill run, none > 2 s). Landing spots could use `spotFree`.
+    - Left out (PM, later): riding along while fsck rolls; Mochi following him.
+    - The fsck scan is rare by design (≤ 35 % of patrols, needs him awake on the back layer).
+    - Test hooks (forcing moments, placing him) live in the scratchpad tools, not in the repos.
+- **Review (2026-12-06, Reviewer; live trees vs DeskSprite HEAD e4adca4 and WidgetSystem HEAD f2fb7e7, code read only, no
+  instances): Approved (0 High, 0 Medium, 7 Low; none blocks).** `node --check` OK on all 8 files.
+  - **Checked and sound:** Talks off: every DS-23 line on all three sides respects it (DeskSprite `say(..., false, true)`,
+    never `force`; fsck `sayC`/`answerCreature` check `settings.talk`; Mochi's `say` too). No new periodic loops: only
+    one-shot `g.after`/`ctx.after` timers, the existing 1 s timer (`actorState()`, writes only on change, `el.actor` exists in
+    the host) and a cheap check on Mochi's 250 ms timer; all are cleared by the host on unmount (DeskSprite's run in `step()`,
+    which stops with the loop). No poke loops (every reply that pokes back sends `back: true`, which is never answered with a
+    poke). Mochi's `visit` can't get stuck (cleared on arrival check, sleep and tag); its sleep state is set and cleared on
+    every path. Rate limits: no pair is poked twice inside 2 s in normal play. DS-22: fsck still takes the defence pokes first
+    (`onPoke` order), the hole acts are "busy" on both sides, the heckle is a plain `tease` in `actGiveWay`. Mid-jump, sleep,
+    dormant, fight, frozen and dragged pokes are handled. `spotFree` margins hold for Mochi (56 px wide: 52 < 55 px).
+  - **Lows:**
+    1. **An unknown poke kind still interrupts him** (`social.js:181-207`): `endAct('replaced')`, the sit/crouch cancel and
+       `s.stop()` run before the kind is checked, so any other kind (any widget may send one) cuts his act and gets nothing.
+       Fix: return early unless the kind is one he answers.
+    2. **A poke during a fight challenge** (`social.js:166`): with `g.challenge` on he has no act, so the name is 'idle' (calm):
+       he starts `pokeReply` and a tag starts a walk while he stands in guard waiting for the user. Fix: treat `g.challenge`
+       as busy (a line only).
+    3. **Delayed pokes outlive their act** (`social.js:114, 118, 119, 131`): the greet/wave/tease/cookie pokes fire 0.3-0.8 s
+       later even if the act was cancelled meanwhile (user grab, fight, another poke), e.g. Mochi says "nom nom" for a cookie
+       that never flew. Fix: in the callback, check that the act is still the same one and the mode is chill.
+    4. **Poke results are ignored** (`social.js:116, 217`): a rejected tag (hidden, rate) still has him run off and wait 9 s
+       for a tag back; a rejected tag back still says "Gotcha back!". Cheap fix: skip the run/line when the result has
+       `rejected`.
+    5. **fsck can stop on top of him at a screen edge** (`fsck/main.js:1082-1085`): on the floor `fits()` is always true, so
+       the side is never flipped; when he stands within ~100 px of an edge with fsck on that side, `clampX` pulls the spot
+       back onto him. Fix: flip the side when `clampX(x) !== x`. Mochi's tag-back hop (`pet/main.js:338`) has the same gap:
+       not clamped to his surface, so near a widget end it lands below and the visit is dropped quietly.
+    6. **"Just woke up" is sampled only in `choose()`** (`social.js:60`): on his first decision after mounting, a night sleep
+       or a long act, an fsck that has been up for a while counts as just woken and may get "Look who's awake." Cosmetic.
+    7. **Quality:** stale comment in the tag run (`social.js:137`, "cornered: run past it", contradicted by the next lines); the
+       header says "no timers" but the acts use `g.after`; the heckle pool in `layers.js:152` repeats `LINES.teaseFsck` (one
+       shared group would do); a moment with no room beside Mochi (`social.js:98`) still uses up the 100-160 s cooldown; his
+       actor name isn't updated on a rename (Mochi does `setActorState({name})` on `settings`).
+- **Review fixes (2026-12-06, Dev):** Lows 1-5 and 7 fixed, plus 6 (cheap); nothing committed; marked `DS-23`.
+  1. `social.js:164`: a poke kind he doesn't answer (`KINDS`) returns before anything else: his act, pose and cooldown stay untouched.
+  2. `social.js:172`: a poke during a fight challenge (`g.challenge`) counts as busy: a line only, no move.
+  3. `social.js:91` (`later`): the delayed greet/wave/tease/cookie pokes fire only if the same act is still running and the mode is chill.
+  4. `social.js:122, 140, 223`: a refused tag (`rejected`) skips the run, the wait and the taunt (the act ends after 1.2 s); a refused tag back skips "Gotcha back!".
+  5. `fsck/main.js:1082-1089`: a side counts only if it's on screen too (`clampX(x) === x`); on the floor with no room on either side, no scan. `pet/main.js:338-346`: Mochi's tag-back hop lands on his surface beside him (clamped to its ends, the other side if needed); no room or an unknown surface: the visit is dropped.
+  6. `social.js:63-65`: fsck counts as just woken only if he saw it asleep within the 25 s window (not on his first look after mounting, a night or a long act).
+  7. Stale comment (`social.js:145`) and the "no timers" header fixed; one heckle pool: `LINES.teaseFsck` now holds both, `layers.js:154` uses `sayS('teaseFsck')`; no room beside Mochi (`social.js:100`) only defers a retry by 15-25 s instead of spending the 100-160 s cooldown; `game.js:131-132`: his actor's name follows a rename (`setActorState({name})` on `settings`).
+  - **Checked:** `node --check` on all 8 files OK; WS unit tests 53 OK (isolated dirs, `DISPLAY=:99`). Live on `:99` (studio, instance stopped after): unknown kind leaves his act and cooldown alone; a tag during a challenge keeps his act, no walk; a greet cancelled during the wave sends no poke, an uncancelled one does; a refused tag: no run, act over ~1.2 s later; rename → actor "Pumpkin" and back. fsck edge spots checked on the logic in node (he at 1240 on the floor of 1280 with fsck to his right → fsck stops at 1177). Patches regenerated (`git diff HEAD` + `social.js` as new): both reproduce the live trees from HEAD.
+- **QA (2026-12-06, QA): Accepted (0 High, 0 Medium, 2 Low).** Live, uncommitted trees on the nested Xephyr `:98`
+  (studio 1280×720, isolated dirs under the scratchpad, ports 47871/47872, demo data). Nothing in the repos changed;
+  all instances and ffmpeg stopped. Tools: copies of `ds23-tools/` retargeted to `:98` and the QA ports.
+  - **Acceptance, 15-min natural chill (no forcing, hour pinned 14:00): passed.**
+    - 5 moments, all two-way (6 pokes, 6 with a bubble from each side): his tag "Boop. You're it." → Mochi "hey!",
+      Mochi's tag back "tag! ♪" → "Rematch!" (164-168 s); Mochi's own tag "you're it!" → "Later! Busy!" (171 s);
+      Mochi's visit "hi Orange!" → "Hi!" (426 s); his cookie "Share? Fine. Here." → "nom nom" (580 s); Mochi's tag →
+      "Not now, jelly!" (849 s). fsck woke once (no wave, it's a coin flip).
+    - Bubbles: DS 48 / Mochi 10 / fsck 2.
+    - Standing on top: 5 of 1802 samples, all with him in the air (jumps, parkour), 0 standing.
+    - Overlap > 30 %: 52 samples. 29 while one moves (27 are the parkour stall below). 23 with both still: 15
+      Orange/fsck (portal exits and moonwalks right beside a sleeping fsck, ≤ 2.5 s each), 6 Orange/Mochi (fishing next
+      to it, a plane landing, leaving the stall), 2 Mochi/fsck (Mochi walking past fsck on its visit). Frames read.
+  - **Review fixes, forced through the scratchpad hooks: all pass.**
+    - Unknown kind (`dance` from Mochi's ctx): during a sit walk and during meditate his act, pose and `socialAt`
+      stay the same; no line.
+    - Fight challenge (`actChallenge`, guard stance): a tag gets "Not now, jelly!", a greet "Hi!"; no walk, no act,
+      challenge still running.
+    - Cancelled greet (120 ms after his line) and cookie (150, 250, 550 ms): no poke, no Mochi line. Uncancelled
+      greet → "oh! hello!", uncancelled cookie → "nom… thank you!".
+    - Refused tag (a greet poke 0.2 s before, `rate`): no run (x stays), act over at 1.3 s, no taunt.
+    - fsck at the screen edge, staged: fsck widget moved to x 1110 (fsck at 1195), him on the floor at 1190, scan
+      forced. The right spot (1254) is off screen, so fsck hops to the left side (1128), scans, "PID Orange:
+      suspicious." → "No scanning without a warrant!". Never on him.
+    - Mochi's tag back across surfaces (Mochi home on its widget, him held still on the day widget): his left end
+      922 → Mochi lands at 982 (the side with room), right end 1218 → 1153, middle 1070 → 1013; all on his surface,
+      then the tag back. See Low 1 for the layouts where it still drops.
+    - Rename to "Pumpkin": Mochi's and fsck's actor lists show `creature:Pumpkin` within 1.5 s, and back.
+  - **Regression: pass.**
+    - Talks off (all three): greet, pet, tag (with tag back), cookie and 13 poke replies both ways: 0 DS-23 lines,
+      pokes, poses, the run-off and the tag back all happen.
+    - DS-22: hole show, fsck claims, "Not my window!" → freeze ("Who put me in /dev/freezer?", iced fsck, "Thawed.
+      Logged."), repair, return. Heckle: give way, "Crooked. Just saying." → "Spot noted. Spot ignored.".
+    - Every moment type played: greet, pet ("purr~" / "Boing."), tag, cookie, Mochi's visit (natural), fsck wave
+      ("Hey, tin can!" → "Morning. Don't tear anything."), scan, heckle.
+    - Logs: no widget errors, no error tickets (only WebKit's own shutdown notice).
+  - **Perf sanity:** idle A/B on `:98` (live vs `git archive HEAD` of both repos, both up, the other hidden, ABBA,
+    6 × 30 s each, everyone asleep): web 1.08 ± 0.15 % vs 1.15 ± 0.34 %, host 0.71 ± 0.06 % vs 0.75 ± 0.14 %.
+    Within noise.
+  - **Low 1: Mochi's tag back still drops quietly in two layouts** (`pet/main.js` `sameSurface`, `visitTo`).
+    - Steps: Mochi home on its widget (y 550); hold him on the fsck widget next to it (same y, 120 px gap, at x 785);
+      poke Mochi with a tag. Mochi walks to the end of its own widget (626) and gives up. `sameSurface` only compares
+      heights, so two widgets at the same height count as one surface. Widgets in a row are a common layout.
+    - Steps: him on the floor at x 985 or 778, Mochi on its widget; tag. The hop down sometimes lands on a widget on
+      the way (fsck's widget at 825; its own widget at 616, 1 of 3 tries), > 120 px from him, and the visit is
+      dropped.
+    - Nothing gets stuck or overlaps; the tag back just doesn't happen. Fix idea: same surface = same platform (x
+      range too); land at a spot on the target surface, or retry once on landing short.
+  - **Low 2: Mochi's own visit can follow a tag game within seconds.** A tag-back visit doesn't set `lastVisit`, so
+    `maybeVisit` can fire right after it. Seen in the chill (tag back 167.7 s, then Mochi's tag 171.1 s) and in a
+    forced test (tag back, then "boop! tag!" 5.5 s later). Repetitive, harmless. Fix idea: set `lastVisit` on every
+    visit.
+  - **Not DS-23 (pre-existing, for the backlog):**
+    - Parkour stall: he hung ~20 px above the week widget, bobbing in the same spot, for the whole 30 s act
+      (536.8-566.8 s). Mochi wandered under him, so from 554 s he hung over Mochi (`qa23_chill15_parkour_stall_over_mochi.png`).
+      DS-23 doesn't touch movement.
+    - Forced lines ignore Talks off: "Ah… ah…" (`actSneeze`, `say(..., true)`) came up with Talks off.
+  - Note: a refused tag still shows his "Tag! Can't catch me!" (the line comes before the poke result). Fine.
+  - Clips and sheets: `Lab/handoff/rec/qa23_*` (chill15, parkour stall sheet, portal beside fsck, fsck edge scan,
+    DS-22 freeze, heckle, pet + wave, talks off). Results: `ds23-results/qa23_chill15.json`, `qa23_idle_ab.json`.
 - **History:**
   - 2026-11-26 · QA · Open · from the Mochi/fsck interaction run
   - 2026-12-01 · PM · Open · user wants it soon; planned after DS-22 (shares WS-39)
+  - 2026-12-06 · Dev · In Review · all moments verified, 15-min chill passed, perf A/B within noise; see Dev notes
+  - 2026-12-06 · Dev · In QA · review Lows 1-7 fixed; see Review fixes
+  - 2026-12-06 · QA · Accepted (QA 2026-12-06) · 15-min chill passed (5 moments, all two-way, 0 standing on top), review fixes and regressions pass, idle within noise; 2 Lows (Mochi's tag back across same-height widgets, visit right after a tag game)
 
 ## DS-24 · Break reminders: after ~90 min of work Orange climbs onto the app you're using and asks for a break
 - **Type:** Feature · **Severity:** Medium · **Status:** Open · **Reporter:** user (via PM)
