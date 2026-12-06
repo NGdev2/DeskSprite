@@ -3258,6 +3258,32 @@ DS-20 fix ready
 - **History:**
   - 2026-12-01 · QA · Open · filed from DS-28; which names throw was narrowed down (`files` throws, `eat`/`ball` wedge)
 
+## DS-30 · Parkour stall: he hovers and bobs in place above a widget for a whole act
+- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA (DS-23 chill, filed by PM 2026-12-06)
+- **Observation:** in the DS-23 15-min chill Orange hung about 20 px above the week widget, bobbing in place, for the
+  whole 30 s parkour act; Mochi wandered under him, so for about 13 s he hung over Mochi. Frame:
+  `Lab/handoff/rec/qa23_chill15_parkour_stall_over_mochi.png` (local). Not caused by DS-23 (no movement changes).
+- **Expected:** a parkour target he can't reach is dropped within a second or two (land, pick another target or end
+  the act); he never hovers in mid-air.
+- **History:**
+  - 2026-12-06 · PM · Open · from the DS-23 QA
+
+## DS-31 · Forced lines ignore Talks off (the sneeze's "Ah… ah…")
+- **Type:** Bug · **Severity:** Low · **Status:** Open · **Reporter:** QA (DS-23, filed by PM 2026-12-06)
+- **Observation:** with Talks off, the sneeze still shows "Ah… ah…" because it uses `say(..., force)`.
+- **Expected:** list every `force` caller; lines that are part of a gag become `important` (silent with Talks off) or
+  a wordless visual (e.g. a "!" puff); `force` stays only where the user asked for the line.
+- **History:**
+  - 2026-12-06 · PM · Open · from the DS-23 QA
+
+## DS-32 · Portal and plane landing spots should avoid other creatures
+- **Type:** Polish · **Severity:** Low · **Status:** Open · **Reporter:** Dev/QA (DS-23, filed by PM 2026-12-06)
+- **Observation:** portal exits and plane landings pick a spot without looking at the actor list, so he can land on
+  or right beside a sleeping fsck or Mochi (brief overlaps, each ≤ 2.5 s, in both DS-23 chill runs).
+- **Expected:** reuse `spotFree` from `src/stickman/social.js` for landing spots; no new timers.
+- **History:**
+  - 2026-12-06 · PM · Open · from the DS-23 Dev notes and QA
+
 ## QA resume notes (2026-11-26)
 - **Exploratory session, done:**
   - 28 min of chill with perf (DS-17, DS-18, DS-21);
