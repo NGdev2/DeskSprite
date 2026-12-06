@@ -1,7 +1,7 @@
 {
   "id": "desksprite",
   "name": "DeskSprite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A stickman lives on your desktop. Befriend him, or fight him with drawn weapons and your apps, Animator vs Animation style. Everything that breaks is only a visual copy.",
   "icon": "🖍️",
   "entry": "main.js",
