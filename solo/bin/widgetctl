@@ -22,6 +22,8 @@
   widgetctl update <id>           git pull an installed widget (fast-forward only)
   widgetctl uninstall <id>        remove an installed widget (dev folders are only unregistered)
   widgetctl navigator             open the Navigator panel
+  widgetctl new <id> [dir]        create a starter widget in dir (default ./<id>);
+                                  --name "My Widget" sets its display name
   widgetctl export-solo <dir>     bundle a standalone runner (solo/ + run.sh) into a widget folder
   widgetctl url                   print the dev URL (open in a normal browser)
   widgetctl log [-n N] [-f]       print the last N log lines (default 50); -f follows
@@ -120,20 +122,35 @@ def _ask(prompt):
 
 def nav_browse(refresh):
     r = call("ctl.nav.index", {"refresh": refresh, "checkUpdates": True}, timeout=60)
-    when = {"remote": "online", "cache": "cached", "local": "local copy"}.get(r["source"], r["source"])
+    when = {"remote": "online", "cache": "cached", "local": "local copy", "override": "WIDGETSYSTEM_INDEX_URL"}.get(r["source"], r["source"])
     print(f"Widget index ({when}){': ' + r['error'] if r.get('error') else ''}")
     for w in r["widgets"]:
         if w["installed"]:
-            state = {"builtin": "built-in", "user": "installed", "dev": "dev folder"}[w["source"]]
+            state = {"builtin": "built-in", "user": "installed", "dev": "your folder, not reviewed"}[w["source"]]
             if w.get("updateAvailable"):
                 state += ", update available"
+            if w.get("source") == "user" and w.get("updatable") and w["inIndex"] and not w.get("sha"):
+                state += ", update refused (unpinned)"
+            if w.get("changedSincePin"):
+                state += ", changed since install"
         else:
-            state = "coming soon" if w["private"] else "-"
+            state = "coming soon" if w["private"] else "-" if w.get("sha") else "unpinned, can't install"
         perms = f"  [{', '.join(w['permissions'])}]" if w.get("permissions") else ""
         local = "" if w["inIndex"] or w.get("source") == "builtin" else "  (not in index)"
         print(f"  {w['id']:<16} {w['name']:<18} {state:<28}{perms}{local}")
+        if w.get("sha"):
+            print(f"  {'':<16} reviewed: {pin_text(w.get('indexVersion'), w['sha'])}")
+        if w.get("source") == "user" and w.get("installedSha"):
+            label = "installed" if w.get("pinned") else "installed, changed since pinning" if w.get("changedSincePin") else "installed before pinning"
+            print(f"  {'':<16} {label}: {pin_text(w.get('installedVersion'), w['installedSha'])}")
         if w.get("version") and w.get("path"):
-            print(f"  {'':<16} v{w['version']}  {w['path']}")
+            print(f"  {'':<16} widget.json v{w['version']}  {w['path']}")
+
+
+def pin_text(version, sha):
+    """'v0.1.1 · 3bec818' (either part may be missing)."""
+    v = f"v{str(version).lstrip('v')}" if version else ""
+    return " · ".join(x for x in (v, (sha or "")[:7]) if x)
 
 
 def nav_change(cmd, wid, yes):
@@ -148,15 +165,16 @@ def nav_change(cmd, wid, yes):
             if not yes and _ask("Install it anyway? [y/N] ") not in ("y", "yes"):
                 sys.exit("cancelled")
             params["acceptPermissions"] = perms
-        if entry and not entry.get("private") and not entry.get("installed"):
-            print(f"cloning {wid}...", flush=True)
+        if entry and not entry.get("private") and not entry.get("installed") and entry.get("sha"):
+            print(f"fetching {wid} {pin_text(entry.get('indexVersion'), entry['sha'])} (reviewed commit)...", flush=True)
     r = call(f"ctl.nav.{op}", params, timeout=300)
     if op == "install":
-        print(f"installed {wid} -> {r['path']}")
+        print(f"installed {wid} {pin_text(r.get('installedVersion'), r.get('installedSha'))} -> {r['path']}")
         adds = [f"{wid}:{v}" for v in r.get("variants") or []] or [wid]
         print("add it with: " + "  |  ".join(f"widgetctl add {a}" for a in adds))
     elif op == "update":
-        print(f"updated {wid} {r['from']} -> {r['to']}" if r["updated"] else f"{wid} is already up to date ({r['to']})")
+        v = f" (v{str(r['version']).lstrip('v')})" if r.get("version") else ""
+        print(f"updated {wid} {r['from']} -> {r['to']}{v}" if r["updated"] else f"{wid} is already up to date ({r['to']})")
     else:
         what = {"deleted": "deleted", "unlinked": "removed the link", "unregistered": "unregistered dev folder"}[r["kind"]]
         print(f"{what} {r['path']}; removed: {', '.join(r['removed']) or wid}")
@@ -198,13 +216,75 @@ def export_solo(target):
     shutil.copy2(REPO / "bin" / "widgetctl", solo / "bin" / "widgetctl")
     shutil.copy2(REPO / "LICENSE", solo / "LICENSE") if (REPO / "LICENSE").exists() else None
     rev = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    (solo / "VERSION").write_text(f"WidgetSystem {rev or 'unknown'}\n")
+    rev = rev or "unknown"
+    (solo / "VERSION").write_text(f"WidgetSystem {rev}\n")
     (solo / "README.md").write_text("A bundled copy of [WidgetSystem](https://github.com/NGdev2/WidgetSystem) so this widget\n"
                                     "runs standalone (`./run.sh`). Regenerate with `widgetctl export-solo <widget dir>`.\n")
     run = target / "run.sh"
     run.write_text(RUN_SH)
     run.chmod(0o755)
     print(f"exported runner {rev} to {solo} and wrote {run}")
+
+
+TEMPLATE = REPO / "templates" / "starter"
+TEMPLATE_RENAME = {"widget.json.tmpl": "widget.json", "gitignore": ".gitignore"}
+
+
+def builtin_ids():
+    """Ids of the widgets shipped in widgets/ (the scanner lets them win over any other folder)."""
+    ids = set()
+    for d in (REPO / "widgets").iterdir() if (REPO / "widgets").is_dir() else ():
+        try:
+            ids.add(str(json.loads((d / "widget.json").read_text()).get("id") or d.name).lower())
+        except (OSError, ValueError, AttributeError):
+            ids.add(d.name.lower())
+    return ids
+
+
+def new_widget(args):
+    """Create a starter widget from templates/starter (WS-37): fill in the id, name and year, print next steps."""
+    import time
+    sys.path.insert(0, str(REPO))
+    from widgetsystem.registry import ID_RE       # the same id rule the registry and the Navigator apply
+    name = None
+    if "--name" in args:
+        k = args.index("--name")
+        if k + 1 >= len(args):
+            sys.exit('usage: widgetctl new <id> [dir] [--name "Name"]')
+        name = args[k + 1]
+        args = args[:k] + args[k + 2:]
+    if not args or len(args) > 2 or args[0].startswith("-"):
+        sys.exit('usage: widgetctl new <id> [dir] [--name "Name"]')
+    wid = args[0]
+    if not ID_RE.fullmatch(wid):
+        sys.exit(f"invalid widget id {wid!r}: use lowercase letters, digits and '-', starting with a letter or digit")
+    if wid in builtin_ids():
+        sys.exit(f"{wid!r} is the id of a built-in widget, which always wins over yours (it would never show up): pick another id")
+    target = Path(args[1] if len(args) > 1 else wid).expanduser()
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        sys.exit(f"{target} already exists and is not empty; pick another folder")
+    if not TEMPLATE.is_dir():
+        sys.exit(f"the starter template is missing ({TEMPLATE}); run widgetctl from a WidgetSystem checkout")
+    name = (name or " ".join(p.capitalize() for p in wid.split("-") if p) or wid).strip()
+    if not name or len(name.splitlines()) != 1 or any(ord(c) < 32 or ord(c) == 0x7f for c in name):   # splitlines: U+2028/2029, NEL...
+        sys.exit("the name must be one line of text")
+    values = {"{{id}}": wid, "{{name}}": name, "{{year}}": time.strftime("%Y")}
+    target.mkdir(parents=True, exist_ok=True)
+    for src in sorted(TEMPLATE.iterdir()):
+        text = src.read_text()
+        for k, v in values.items():
+            # widget.json is JSON: the name goes in as a JSON string body (quotes, backslashes escaped)
+            text = text.replace(k, json.dumps(v)[1:-1] if src.name.endswith(".tmpl") else v)
+        (target / TEMPLATE_RENAME.get(src.name, src.name)).write_text(text)
+    d = shlex.quote(str(target))
+    steps = [(f"{HINT} path add {d}", "register the folder (once)"),
+             (f"{HINT} add {wid}", "put it on the desktop; save any file to hot-reload"),
+             (f"{HINT} export-solo {d}", "optional: write run.sh + solo/ so it runs standalone")]
+    w = max(len(c) for c, _ in steps)
+    print(f"created {name} ({wid}) in {target}\n\nNext steps:")
+    for c, note in steps:
+        print(f"  {c.ljust(w)}   {note}")
+    print("\nGuide: docs/WRITING_WIDGETS.md in WidgetSystem")
 
 
 def pid_alive(pid):
@@ -307,6 +387,8 @@ def main(argv):
         print(__doc__.strip())
         return
     cmd, rest = argv[0], argv[1:]
+    if cmd == "new":
+        return new_widget(rest)
     if cmd == "export-solo":
         return export_solo(Path(rest[0]).expanduser().resolve())
     if cmd == "start":
@@ -354,7 +436,8 @@ def main(argv):
     elif cmd == "eval":
         print(call("ctl.eval", {"js": rest[0]}))
     elif cmd == "path":
-        print(json.dumps(call(f"ctl.path.{rest[0]}", {"path": rest[1]}), indent=2))
+        # absolute here: the server resolves paths against its own working directory (the repo), not ours
+        print(json.dumps(call(f"ctl.path.{rest[0]}", {"path": os.path.abspath(os.path.expanduser(rest[1]))}), indent=2))
     elif cmd == "browse":
         nav_browse("--refresh" in rest)
     elif cmd in ("install", "update", "uninstall"):
